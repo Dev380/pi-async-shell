@@ -4,6 +4,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-01
+
 ### Added
 
 - An agent-experience feedback mechanism, in `src/feedback/` and `/async-shell-feedback`. The extension observes its own tool calls through the `tool_call` and `tool_result` hooks and classifies four contract-friction patterns: a `shell_*` result with `isError` (a command that exits non-zero is an outcome, not a defect), a `bash` call within 60 s of a failure or cancel, three live inspections of one handle with no `shell_await` or `shell_send` between them (a page through a finished log resets the count, and so does an offset read of a live one), and two `shell_send` calls that left the `ptyView` digest unchanged and ended in a `shell_cancel`. Nothing is asked during a turn: `agent_settled` is the only interactive entry point, it prompts only when `ctx.hasUI` is true, and it never reads the extension context, which a host invalidates when it disposes a session mid-run. A `pi -p` run is never blocked; it writes a bounded local spool instead.
@@ -11,7 +13,7 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 - Deferred opt-in, a preference file and a cooldown. The first settled turn that used a shell tool asks once — enable prompts, manual only, or disable — and stores the answer in `~/.pi/agent/pi-async-shell/preferences.json`. Proactive prompts are limited to one per session and one per 24 hours, whichever is stricter, and the cooldown starts when the prompt is shown rather than when it is answered. `off` suppresses capture as well as prompts, and clears the spool.
 - `gh` delivery with a fallback that keeps the card. `gh issue create` files a `feedback/friction` issue, retried once without the label when the repository does not have it yet; when `gh` is missing, unauthenticated or offline, the card is written to a private local file and a pre-filled issue URL is shown. There is deliberately no clipboard step: `wl-copy` stays resident to serve a selection, which would hold a settled turn open.
 - `/async-shell-feedback` accepts `file`, `prefs`, `on`, `manual` and `off`, and opens a menu when it has a UI. Without one it writes the card to `last-report.md` and files nothing, because there is no editor and therefore no consent.
-- 97 tests in six files over the mechanism itself and nothing else: the four detectors in both directions, the allowlist under hostile input, the cooldown arithmetic, the headless path, the `gh` degradation ladder, and the hooks a Pi session actually emits. A seventh assertion in `tests/extension-e2e.test.ts` checks that a real Pi session registers the command and raises no prompt in print mode. The suite goes from 210 to 308 tests, `test:unit` runs the six files, and `docs/rfcs/0001-agent-experience-feedback.md` and `docs/adr/0010-deterministic-friction-observation-and-principal-gated-feedback.md` are Accepted.
+- 115 tests in six files over the mechanism itself and nothing else: the four detectors in both directions, the allowlist under hostile input, the cooldown arithmetic, the headless path, the `gh` degradation ladder, and the hooks a Pi session actually emits. A seventh assertion in `tests/extension-e2e.test.ts` checks that a real Pi session registers the command and raises no prompt in print mode. The suite goes from 210 to 326 tests, `test:unit` runs the six files, and `docs/rfcs/0001-agent-experience-feedback.md` and `docs/adr/0010-deterministic-friction-observation-and-principal-gated-feedback.md` are Accepted.
 
 ## [0.2.4] - 2026-11-27
 
@@ -205,7 +207,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.5
 [0.2.4]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.4
 [0.2.3]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.3
 [0.2.2]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.2
