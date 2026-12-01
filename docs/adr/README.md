@@ -46,6 +46,7 @@ A decision is never deleted. Mark it superseded and record what replaced it.
 | [0007](0007-bound-the-pty-recording-without-touching-the-process.md) | Bound a `pty` recording with a writer, not with `script(1)` | Accepted |
 | [0008](0008-read-coupling-from-a-matrix.md) | Read coupling from a matrix, and split a module by change reason | Accepted |
 | [0009](0009-read-change-coupling-from-the-history.md) | Read change coupling from the history, and treat an island as unproven | Accepted |
+| [0010](0010-deterministic-friction-observation-and-principal-gated-feedback.md) | Observe agent friction deterministically and gate feedback on the human principal | Accepted |
 
 ADR 0001 to 0004 are backfilled. They record decisions the design series already
 carries, written down as decisions so that the design no longer has to explain
