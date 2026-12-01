@@ -44,6 +44,9 @@ async function createHarness(
   const cwd = options.cwd ?? tempCwd("pas-e2e-");
   const agentDir = tempCwd("pas-agent-");
   writeFileSync(join(agentDir, "auth.json"), "{}");
+  // The feedback mechanism keeps its preference, spool and last report under
+  // the agent directory. Point that at the fixture, not at the real home.
+  process.env.PI_ASYNC_SHELL_FEEDBACK_DIR = join(agentDir, "pi-async-shell");
   const faux = createFauxCore({ models: [{ id: "faux-1", contextWindow: 128000, maxTokens: 4096 }] });
   const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json") });
   modelRuntime.registerProvider("faux", {
@@ -1244,5 +1247,18 @@ test("/reload hands live handles to the new activation", { timeout: 120_000 }, a
     harness.dispose();
     if (previousShell === undefined) delete process.env.PI_ASYNC_SHELL;
     else process.env.PI_ASYNC_SHELL = previousShell;
+  }
+});
+
+test("a real Pi session registers the manual feedback command and never prompts in print mode", { timeout: 60_000 }, async () => {
+  const harness = await createHarness({ mode: "print" });
+  try {
+    const runner = (harness.session as unknown as { _extensionRunner: any })._extensionRunner;
+    const command = runner.getCommand("async-shell-feedback");
+    assert.ok(command, "the manual escape hatch must reach a real session");
+    assert.match(command.description ?? "", /preference/);
+    assert.deepEqual(harness.errors, [], "a headless session must not raise a prompt");
+  } finally {
+    harness.dispose();
   }
 });

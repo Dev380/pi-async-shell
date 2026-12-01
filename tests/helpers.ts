@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ShellRegistry, type RegistryOptions } from "../src/core/registry.ts";
+import type { FeedbackUiPort } from "../src/feedback/controller.ts";
 
 const temporaryDirectories = new Set<string>();
 
@@ -43,4 +44,53 @@ export async function waitFor(
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface UiNotification {
+  message: string;
+  type?: "info" | "warning" | "error";
+}
+
+/** Everything a policy asked the person for, in the order it asked. */
+export interface UiLog {
+  selects: { title: string; choices: string[] }[];
+  confirms: { title: string; message: string }[];
+  editors: { title: string; prefill: string }[];
+  notifications: UiNotification[];
+}
+
+export interface FakeUiOptions {
+  select?: (title: string, choices: string[]) => string | undefined | Promise<string | undefined>;
+  confirm?: boolean;
+  editor?: (prefill: string) => string | undefined;
+}
+
+/**
+ * A `ctx.ui` stand-in that records what was asked.
+ *
+ * The defaults are the "dismissed everything" case: a select that returns
+ * undefined, a confirm that says no, and an editor that is closed. A test that
+ * wants consent has to ask for it explicitly, which is the same bar the real
+ * policy has.
+ */
+export function fakeUi(options: FakeUiOptions = {}): { ui: FeedbackUiPort; log: UiLog } {
+  const log: UiLog = { selects: [], confirms: [], editors: [], notifications: [] };
+  const ui: FeedbackUiPort = {
+    async select(title, choices) {
+      log.selects.push({ title, choices });
+      return options.select ? options.select(title, choices) : undefined;
+    },
+    async confirm(title, message) {
+      log.confirms.push({ title, message });
+      return options.confirm ?? false;
+    },
+    async editor(title, prefill) {
+      log.editors.push({ title, prefill: prefill ?? "" });
+      return options.editor ? options.editor(prefill ?? "") : undefined;
+    },
+    notify(message, type) {
+      log.notifications.push({ message, type });
+    },
+  };
+  return { ui, log };
 }
