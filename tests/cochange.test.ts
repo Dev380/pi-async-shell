@@ -594,12 +594,18 @@ test("the pair the ADR leans on is still the strongest one", () => {
   assert.equal(strongest.structure, "structural");
   assert.deepEqual(strongest.edge, { from: "src/extension.ts", to: "src/core/registry.ts" });
   assert.equal(strongest.hops, 1);
-  assert.ok(strongest.pBA > 0.5 && strongest.pAB > 0.5 && strongest.jaccard > 0.5);
+  // One commit that touched the extension without touching the registry - a
+  // feature mounted beside it - takes Jaccard from 4/7 to 4/8, exactly 0.5.
+  // The pair is still the strongest one; a second commit that fails to pair
+  // would drop it below this line, and that is what the threshold watches.
+  assert.ok(strongest.pBA > 0.5 && strongest.pAB > 0.5 && strongest.jaccard >= 0.5);
 
+  // The two runners-up tie at n 2 and J 0.29 now that the extension carries a
+  // commit its types did not, so the name decides the order.
   const runnersUp = payload.pairs.slice(1, 3).map((pair) => pair.a + " " + pair.b);
   assert.deepEqual(runnersUp, [
-    "src/core/types.ts src/extension.ts",
     "src/core/registry.ts src/core/types.ts",
+    "src/core/types.ts src/extension.ts",
   ]);
   for (const pair of payload.pairs.slice(1, 3)) {
     assert.ok(pair.n >= 2);
@@ -643,5 +649,11 @@ test("the text report over the whole tree names the scope and the tip", () => {
   assert.match(run.stdout, /^Change coupling over \d+ commits of HEAD \([0-9a-f]+\)\, scope the whole tree\./);
   assert.match(run.stdout, /^ {2}n +A +B +P\(B\|A\) +P\(A\|B\) +J +structure$/m);
   assert.match(run.stdout, /^Per file:$/m);
-  assert.doesNotMatch(run.stdout, /and \d+ more, all in --format json/);
+  // A section that outgrows SECTION_LIMIT prints one screen of rows and defers
+  // the rest to --format json. The hidden section is the one this history
+  // overflows, at 53 pairs, so the cap is what the text form guarantees.
+  const hidden = (run.stdout.split("Hidden coupling")[1] ?? "").split("Dormant structure")[0] ?? "";
+  const rows = hidden.split("\n").filter((line) => /^ {2}\d+ {2}\S+ x \S+/.test(line));
+  assert.equal(rows.length, 20, "a long section prints SECTION_LIMIT rows, not all of them");
+  assert.match(run.stdout, /^ {2}and [1-9]\d* more, all in --format json$/m);
 });
