@@ -8,15 +8,24 @@
  * messaging; it produces events, and this file decides whether an event becomes a
  * follow-up message, a TUI notification, or nothing at all.
  */
-import type { ExtensionAPI, ExtensionContext, SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
+import {
+  getAgentDir,
+  VERSION as PI_VERSION,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type SessionBoundaryDraft,
+} from "@earendil-works/pi-coding-agent";
 import { StringEnum, type JsonObject } from "@earendil-works/pi-ai";
 import { Type, type TUnsafe } from "typebox";
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { assertLinux } from "./core/identity.ts";
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS, ShellRegistry } from "./core/registry.ts";
 import { claimHandoff, handoffKey, publishHandoff } from "./core/reload-hub.ts";
 import { acquireWorkspaceLock, releaseWorkspaceLock } from "./core/workspace-lock.ts";
 import { describeShellPolicy, resolveShell } from "./core/shell-policy.ts";
+import { mountFeedback } from "./feedback/mount.ts";
+import { EXTENSION_VERSION } from "./feedback/version.ts";
 import {
   completionMessage,
   describeHandle,
@@ -1245,4 +1254,24 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
     },
   });
 
+  // ---------------------------------------------------------------- feedback
+
+  // Observation is silent and in memory; the only prompt is after a turn
+  // settles, and only when the host has a UI. See docs/rfcs/0001.
+  mountFeedback(pi, {
+    dir: feedbackDirectory(),
+    extensionVersion: EXTENSION_VERSION,
+    piVersion: PI_VERSION,
+  });
+}
+
+/**
+ * Where the preference, the spool and the last report live.
+ *
+ * `PI_ASYNC_SHELL_FEEDBACK_DIR` keeps them out of the real agent directory in a
+ * harness or a sandboxed home; the default is the agent's own subdirectory.
+ */
+function feedbackDirectory(): string {
+  const override = process.env.PI_ASYNC_SHELL_FEEDBACK_DIR?.trim();
+  return override ? override : join(getAgentDir(), "pi-async-shell");
 }
