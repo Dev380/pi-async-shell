@@ -12,6 +12,14 @@ tracks:
   - src/core/paths.ts
   - src/presentation.ts
   - src/extension.ts
+  - src/feedback/types.ts
+  - src/feedback/preferences.ts
+  - src/feedback/observer.ts
+  - src/feedback/card.ts
+  - src/feedback/delivery.ts
+  - src/feedback/controller.ts
+  - src/feedback/mount.ts
+  - src/feedback/version.ts
 ---
 
 # Implementation Notes
@@ -30,6 +38,7 @@ This document records what the code does and the decisions that are easy to get 
 | Phase 2 — `pty`, `shell_send`, ready marker and pattern waits, the durable FIFO recipe, `ptyView` | Implemented |
 | Phase 3 — `workspace` scope, re-adoption, `lost`, writer lock, GC, `/async-shell` | Implemented |
 | 0.2.0 — universal pipe supervisor, lossless promotion, Linux/procfs guards, credential filter, ready marker, partial-line patterns | Implemented |
+| Unreleased — deterministic friction observer, deferred opt-in, zero-payload card, `gh` delivery, `/async-shell-feedback` | Implemented |
 
 Layout:
 
@@ -53,6 +62,7 @@ src/core/readiness.ts       the $PI_ASYNC_SHELL_EXEC_DIR/ready marker
 src/core/paths.ts           registry layout, .gitignore, garbage collection
 src/core/reload-hub.ts      process-global /reload handoff slot with a claim deadline
 src/core/workspace-lock.ts  one-writer lock with stale-holder detection
+src/feedback/               friction observer, preference, card, delivery, and the deferred prompt
 tests/                      process, durability, and real Pi SDK tests driven by a faux provider
 bench/                      comparison harness, scenarios, and the generated report
 ```
@@ -434,3 +444,62 @@ The median is the stable number, and even it moves with machine load. The commit
 - Promoted executions retain durable metadata and workspace adoption links.
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in this machine's global Pi extensions covers `bash` redirections. It is a local extension, not part of this package, and it does not see `shell_start` commands or `shell_send` input.
+
+---
+
+## 7. Agent experience feedback
+
+The extension is operated by an agent and permitted by a person. When a tool call
+is awkward enough that the agent works around it, nothing crashes and nobody
+hears about it. `src/feedback/` closes that gap without adding a prompt token or
+letting a business payload onto the path:
+
+| Module | Responsibility |
+|---|---|
+| `src/feedback/types.ts` | Vocabulary, and the closed sets a trace and a card may print. |
+| `src/feedback/preferences.ts` | `preferences.json`, the cooldown rule, and the bounded spool. |
+| `src/feedback/observer.ts` | Ring buffer over `tool_call` and `tool_result`, and the four detectors. |
+| `src/feedback/card.ts` | Allowlist serializer, Markdown card, pre-filled issue URL. |
+| `src/feedback/delivery.ts` | `gh issue create`, the unlabelled retry, the local-file fallback. |
+| `src/feedback/controller.ts` | Deferred opt-in, cooldown, editor gate, and `/async-shell-feedback`. |
+| `src/feedback/mount.ts` | The hooks and the command registration. |
+
+The four signals, and what each one deliberately ignores:
+
+| Signal | Fires on | Ignores |
+|---|---|---|
+| Hard failure | a `shell_*` result with `isError` | a command that exits non-zero: that is an outcome, not a defect |
+| Fallback to `bash` | a `bash` call within 60 s of a `shell_*` failure or cancel | a `bash` call on its own |
+| Polling | three live inspections of one handle with no await or send between | a page through a finished log, an offset page through a live one, and one deliberate inspection |
+| PTY blindness | two sends that left the screen digest unchanged, then a cancel | a session whose screen advances |
+
+Thresholds are constants in `observer.ts` (`POLL_THRESHOLD`, `PTY_BLIND_SENDS`,
+`FALLBACK_WINDOW_MS`), and every buffer is bounded: 128 trace rows, 16 signals,
+32 handles. A turn is one agent run, `agent_start` to `agent_settled`.
+
+Three files, all under `~/.pi/agent/pi-async-shell/` (`PI_ASYNC_SHELL_FEEDBACK_DIR`
+moves that directory), all `0600` in a `0700` directory:
+
+| File | Holds |
+|---|---|
+| `preferences.json` | `prompt`, `manual` or `off`, plus when and where a prompt was last shown |
+| `pending-feedback.json` | at most 20 headless traces, oldest dropped first |
+| last-report.md | the card the last fallback wrote (a run-time artefact, so it is not backticked here) |
+
+Delivery is `gh issue create` with `feedback/friction`, retried once without the
+label, and otherwise a local file plus a pre-filled issue URL. There is no
+clipboard step: `wl-copy` stays resident to serve a selection, which would hold a
+settled turn open.
+
+`agent_settled` is the only handler that can open a dialog, and it does not read
+the extension context. A host that disposes a session while a run is in flight
+invalidates that context and every getter throws; the binding from
+`session_start` is the live one, and a dialog that cannot be drawn reads as a
+dismissal.
+
+| Contract | Evidence |
+|---|---|
+| Detection is deterministic and payload-free | `tests/feedback-observer.test.ts` (both directions of all four rules), `tests/feedback-card.test.ts` (a card built from hostile fields) |
+| Prompting is deferred and interactive-only | `tests/feedback-controller.test.ts` (opt-in, cooldown, headless spool), `tests/feedback-mount.test.ts` (hooks and the command) |
+| Delivery degrades without losing the card | `tests/feedback-delivery.test.ts` (the issue, the unlabelled retry, the fallback) |
+| A hand-edited preference or spool is tolerated | `tests/feedback-preferences.test.ts` |
