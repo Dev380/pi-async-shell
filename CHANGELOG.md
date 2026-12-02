@@ -4,6 +4,10 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Bridge "background" search intent to the `scope` × `binding` execution model at the discovery surface without reintroducing retired design terms: `package.json` description and keywords, `skills/async-shell/SKILL.md` trigger description, and both READMEs (which now present the 2 × 2 `session`/`workspace` × `pipe`/`pty` space up front).
+
 ## [0.2.5] - 2026-12-01
 
 ### Added
