@@ -597,10 +597,12 @@ test("the pair the ADR leans on still pairs at the rate that ADR quotes", () => 
   assert.equal(pair.structure, "structural");
   assert.deepEqual(pair.edge, { from: "src/extension.ts", to: "src/core/registry.ts" });
   assert.equal(pair.hops, 1);
-  // Four co-changes over the commits each end carries. One more commit that
-  // touches the extension without the registry takes Jaccard below this line,
-  // and that is the dilution the threshold watches.
-  assert.ok(pair.pBA > 0.5 && pair.pAB > 0.5 && pair.jaccard >= 0.4);
+  // Four co-changes over the commits each end carries: the registry is in six,
+  // the extension in seven, so J is 4/9 = 0.44. The line is 0.4, which one more
+  // extension-only commit reaches exactly (4/10) and the next breaks (4/11).
+  // That dilution, not the rank, is what the threshold watches.
+  assert.ok(pair.pBA > 0.5 && pair.pAB > 0.5);
+  assert.ok(pair.jaccard >= 0.4, "Jaccard " + pair.jaccard.toFixed(2) + " is inside the dilution line");
 });
 
 test("the dormant section lists only edges the kept commits never paired", () => {

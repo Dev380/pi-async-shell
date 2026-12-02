@@ -79,7 +79,8 @@ them and the module that decides what to pass.
   of the premise: when `extension.ts` changed, `registry.ts` changed with it in
   80.0% of commits, and the other way round in 66.7%. Neither is a thin shell
   over the other. They are one interface seen from two sides, which is why the
-  next split has to cut across both and why `docs/rfcs/` owns it.
+  next split has to cut across both and why `docs/rfcs/` owns it. This held at
+  0.2.3; the history has grown since, and Evidence records the remeasurement.
 - **`types.ts` is a contract, not a type dump.** Each of its three informative
   commits also touched `extension.ts` or `registry.ts`, one each way and one both,
   so no edit to it stood alone. Fan-in ten describes the blast radius, not a tidy
@@ -108,8 +109,21 @@ them and the module that decides what to pass.
 n=2, 33.3% and 66.7%, Jaccard 0.29; eleven further pairs at n=1. Eight pairs have
 no import edge between them, four of them disconnected.
 
-`pnpm cochange --scope src,tests`: `extension.ts` with
-`tests/extension-e2e.test.ts` n=7, 100% and 100%, Jaccard 1.00.
+Remeasured at the tip of the feedback series, 71 commits and 15 informative:
+the pair holds n=4 at P(B\|A) 66.7% and P(A\|B) 57.1%, so Jaccard 0.44. Only the
+denominators grew — `extension.ts` now carries seven commits, one of them an
+optional schema field that touched no other module. P(A\|B), not P(B\|A), is the
+rate the growth moved. The pair is no longer the strongest:
+`src/feedback/observer.ts` with `src/feedback/types.ts` leads at J 1.00, a
+module whose own change reason outranks it. `tests/cochange.test.ts` therefore
+pins the pair's row and not its rank, at Jaccard 0.4: one further extension-only
+commit reaches 4/10 exactly, and the next one breaks it at 4/11.
+
+`pnpm cochange --scope src,tests`: at 0.2.3, `extension.ts` with
+`tests/extension-e2e.test.ts` stood at n=7, 100% and 100%, Jaccard 1.00.
+Remeasured at the tip: n=8, 88.9% in both directions, Jaccard 0.80. The
+denominator grew the same way, so the discipline the bullet describes still
+holds as a ratio of the surface the test drives, not as a perfect score.
 
 `pnpm cochange --max-share 1`: the same two pairs at n=6 and n=10, and three
 pairs at n=3 that the incremental history holds once, all three manufactured by
