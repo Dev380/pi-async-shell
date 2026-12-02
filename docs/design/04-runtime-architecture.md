@@ -1,6 +1,6 @@
 ---
 kind: normative
-applies_to: 0.2.6
+applies_to: 0.2.7
 tracks:
   - src/core/spawn.ts
   - src/core/pipe-supervisor.mjs

@@ -4,6 +4,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-02
+
 ### Added
 
 - A friction signal names the trace rows it came from, and the card prints them. `FrictionEvent.trace` holds the `TraceEntry.index` values a detector fired on, and `renderFeedbackCard` selects each signal's window (`TRACE_INCIDENT_BEFORE` / `TRACE_INCIDENT_AFTER`) plus the end of the run (`TRACE_TAIL_ROWS`) inside the same 40-row budget. A skipped span prints as a counted `⋯` row, and a run of tools the allowlist cannot name folds to `MAX_OTHER_RUN` rows. The first real report, issue #2, was the reason: it recorded a `shell_await` failure at row 2, printed rows 361 to 400, and left 28 of those 40 rows naming a tool as `other`.
@@ -243,7 +245,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.7
 [0.2.6]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.6
 [0.2.5]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.5
 [0.2.4]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.4
