@@ -255,6 +255,18 @@ test("a later snapshot of a session adds rows without inventing a second run", (
   assert.deepEqual(merged.signals[0]?.trace, [2], "an anchor follows its own row, not an offset");
 });
 
+test("a later snapshot replaces a signal's mutable state", () => {
+  const older = { ...signal("f1", [1]), evidence: { errorKind: "unknown-handle" as const }, resolved: false };
+  const newer = { ...signal("f1", [1, 2]), evidence: { errorKind: "internal" as const }, resolved: false };
+  const merged = mergeIncidents([
+    { recordedAt: 1, session: "s1", signals: [older], trace: [row(1)] },
+    { recordedAt: 2, session: "s1", signals: [newer], trace: [row(1), row(2)] },
+  ]);
+  assert.equal(merged.signals.length, 1);
+  assert.equal(merged.signals[0]?.evidence.errorKind, "internal");
+  assert.deepEqual(merged.signals[0]?.trace, [1, 2]);
+});
+
 test("the saved file is valid JSON with a trailing newline", () => {
   const dir = tempCwd("pas-feedback-");
   const path = join(dir, "preferences.json");

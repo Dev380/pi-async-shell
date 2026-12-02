@@ -62,8 +62,12 @@ export interface FeedbackCardInput {
   environment: FeedbackEnvironment;
   /** Epoch milliseconds. Injected so a test can pin the text. */
   now: number;
-  /** Where the signals came from: this session, or a headless run's local spool. */
-  source?: "session" | "spool";
+  /**
+   * Where the signals came from: this session, a headless run's local spool, or
+   * both. A report built from a spool plus the live session says so, because the
+   * reader's only other cue about provenance is this row.
+   */
+  source?: "session" | "spool" | "mixed";
 }
 
 export interface IssueUrlOptions {
@@ -102,16 +106,16 @@ export function selectTrace(
       if (position !== undefined) anchors.push(position);
     }
   }
-  return foldOther(trace, selectPositions(trace, anchors));
+  return foldOther(trace, selectPositions(trace, anchors), anchors);
 }
 
 /**
  * Positions to print: each anchor's window plus the end of the run.
  *
  * The budget counts printed lines, not selected rows, because a skipped span
- * costs a line of its own. The tail is chosen first and is the last thing
- * dropped, so a report always says how the run ended; when many signals still
- * overflow it, the oldest rows go first and the newest evidence stays.
+ * costs a line of its own. It is spent on evidence first and on the end of the
+ * run second, so the oldest rows give way first and a card shows every row a
+ * signal names for as long as the budget allows.
  */
 function selectPositions(trace: readonly TraceEntry[], anchors: readonly number[]): number[] {
   const size = trace.length;
@@ -129,27 +133,43 @@ function selectPositions(trace: readonly TraceEntry[], anchors: readonly number[
   }
   for (let index = tailStart; index < size; index += 1) chosen.add(index);
   const positions = [...chosen].sort((left, right) => left - right);
+  const evidence = new Set(anchors);
   for (;;) {
-    if (foldOther(trace, positions).length <= MAX_TRACE_ROWS) return positions;
-    const dropAt = positions.findIndex((position) => position < tailStart);
-    if (dropAt === -1) return positions;
+    if (foldOther(trace, positions, anchors).length <= MAX_TRACE_ROWS) return positions;
+    // Evidence first, the end of the run second. The context around a signal
+    // goes, then the tail, then a row a signal names; the oldest position goes
+    // first, which keeps the newest evidence. Before this order the oldest
+    // anchors went before the tail, so a card with four signals printed rows
+    // 110 and 160, named `#20` and `#60` in its table, and showed the end of a
+    // run whose evidence it had folded away.
+    const dropAt =
+      firstIndex(positions, (position) => position < tailStart && !evidence.has(position)) ??
+      firstIndex(positions, (position) => position >= tailStart && !evidence.has(position)) ??
+      firstIndex(positions, () => true);
+    if (dropAt === undefined) return positions;
     positions.splice(dropAt, 1);
   }
 }
 
+/** The first position a predicate accepts, or undefined when it accepts none. */
+function firstIndex(positions: readonly number[], match: (position: number) => boolean): number | undefined {
+  const index = positions.findIndex(match);
+  return index === -1 ? undefined : index;
+}
+
 /** Emit gaps for skipped positions, and fold long runs of unnamed tools. */
-function foldOther(trace: readonly TraceEntry[], positions: readonly number[]): TraceItem[] {
-  const items: TraceItem[] = [];
+function foldOther(
+  trace: readonly TraceEntry[],
+  positions: readonly number[],
+  anchors: readonly number[] = [],
+): TraceItem[] {
+  const anchorPositions = new Set(anchors);
+  const kept: number[] = [];
   let cursor = 0;
   while (cursor < positions.length) {
     const position = positions[cursor] as number;
-    const previous = cursor === 0 ? -1 : (positions[cursor - 1] as number);
-    // The count is a difference of row indices, not of array positions: a row a
-    // signal pinned can leave a hole in the array while still being a call the
-    // reader has to be told about.
-    if (position - previous > 1) items.push({ kind: "gap", count: span(trace, previous, position) });
     if (!isOther(trace[position])) {
-      items.push({ kind: "row", entry: trace[position] as TraceEntry });
+      kept.push(position);
       cursor += 1;
       continue;
     }
@@ -161,25 +181,32 @@ function foldOther(trace: readonly TraceEntry[], positions: readonly number[]): 
     ) {
       end += 1;
     }
-    const runLength = end - cursor + 1;
-    if (runLength <= MAX_OTHER_RUN) {
-      for (let index = cursor; index <= end; index += 1) {
-        items.push({ kind: "row", entry: trace[positions[index] as number] as TraceEntry });
-      }
-    } else {
-      const first = trace[positions[cursor] as number] as TraceEntry;
-      const last = trace[positions[end] as number] as TraceEntry;
-      items.push({ kind: "gap", count: last.index - first.index + 1 - MAX_OTHER_RUN });
-      for (let index = end - MAX_OTHER_RUN + 1; index <= end; index += 1) {
-        items.push({ kind: "row", entry: trace[positions[index] as number] as TraceEntry });
-      }
+    const run = positions.slice(cursor, end + 1);
+    const fold = new Set(run.filter((item) => anchorPositions.has(item)));
+    // A signal's own row is evidence, not noise: fold around it rather than
+    // replacing it with a count. Unanchored runs retain their last three rows.
+    for (let index = run.length - 1; index >= 0 && fold.size < MAX_OTHER_RUN; index -= 1) {
+      fold.add(run[index] as number);
     }
+    for (const item of run) if (fold.has(item)) kept.push(item);
     cursor = end + 1;
   }
-  const last = positions[positions.length - 1] as number;
+
+  const items: TraceItem[] = [];
+  let previous = -1;
+  for (const position of kept) {
+    // The count is a difference of row indices, not of array positions: a row a
+    // signal pinned can leave a hole in the array while still being a call the
+    // reader has to be told about.
+    if (position - previous > 1) items.push({ kind: "gap", count: span(trace, previous, position) });
+    items.push({ kind: "row", entry: trace[position] as TraceEntry });
+    previous = position;
+  }
   const tail = trace[trace.length - 1] as TraceEntry;
-  const printed = trace[last] as TraceEntry;
-  if (last < trace.length - 1) items.push({ kind: "gap", count: Math.max(0, tail.index - printed.index) });
+  const printed = trace[previous] as TraceEntry | undefined;
+  if (printed && previous < trace.length - 1) {
+    items.push({ kind: "gap", count: Math.max(0, tail.index - printed.index) });
+  }
   return mergeGaps(items);
 }
 
@@ -254,7 +281,15 @@ export function renderFeedbackCard(input: FeedbackCardInput): string {
   const frictions = input.frictions.slice(-MAX_SIGNAL_ROWS);
   const trace = selectTrace(input.trace, frictions);
   const labels = signalLabels(frictions);
-  const source = input.source === "spool" ? "an earlier session (local spool)" : "this session";
+  const printedRows = new Set(
+    trace.flatMap((item) => (item.kind === "row" ? [item.entry.index] : [])),
+  );
+  const source =
+    input.source === "spool"
+      ? "an earlier session (local spool)"
+      : input.source === "mixed"
+        ? "this session and an earlier one (local spool)"
+        : "this session";
   const lines: string[] = [];
 
   lines.push(REPORT_MARKER);
@@ -300,7 +335,7 @@ export function renderFeedbackCard(input: FeedbackCardInput): string {
           " | " +
           formatEvidence(friction) +
           " | " +
-          formatAnchors(friction.trace) +
+          formatAnchors(friction.trace, printedRows) +
           " |",
       );
     });
@@ -464,14 +499,34 @@ export function formatEvidence(friction: FrictionEvent): string {
   return parts.length === 0 ? "—" : parts.join(", ");
 }
 
-/** The trace rows a signal names, or a dash when it names none. */
-export function formatAnchors(anchors: readonly number[] | undefined): string {
+/** Anchor references a cell prints before the rest are counted. */
+export const MAX_ANCHOR_ROWS = 4;
+
+/**
+ * The trace rows a signal names, or a dash when it names none.
+ *
+ * `printed` is the set of rows the structural trace actually shows. An anchor
+ * outside it is marked instead of printed as a plain reference, so the table
+ * cannot name a row the reader was not given, and a signal that names more rows
+ * than a cell holds says how many it left out.
+ */
+export function formatAnchors(
+  anchors: readonly number[] | undefined,
+  printed?: ReadonlySet<number>,
+): string {
   if (!Array.isArray(anchors)) return "—";
-  const printed = anchors
-    .filter((value) => typeof value === "number" && Number.isFinite(value) && value >= 0)
-    .slice(0, 4)
-    .map((value) => "#" + count(value));
-  return printed.length === 0 ? "—" : printed.join(", ");
+  const values = anchors.filter(
+    (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  if (values.length === 0) return "—";
+  const shown = values
+    .slice(0, MAX_ANCHOR_ROWS)
+    .map((value) =>
+      printed && !printed.has(value) ? "#" + count(value) + " (not printed)" : "#" + count(value),
+    );
+  const hidden = values.length - shown.length;
+  const body = shown.join(", ");
+  return hidden > 0 ? body + " +" + count(hidden) + " more" : body;
 }
 
 /**

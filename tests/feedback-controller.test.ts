@@ -516,7 +516,10 @@ test("a spooled incident keeps its own rows when the live session has rows too",
   hardFailure(controller);
   await controller.runSlashCommand("file");
   const report = readFileSync(join(dir, "last-report.md"), "utf8");
-  assert.ok(report.includes("an earlier session (local spool)"));
+  assert.ok(
+    report.includes("this session and an earlier one (local spool)"),
+    "a card holding both stacks says so instead of naming only the spool",
+  );
   // The stored row is printed as #1 and the live row as #2, and each signal
   // names the row inside its own incident rather than the other one's.
   assert.ok(report.includes("| 1 | `shell_await`"), "the stored row survives the merge");

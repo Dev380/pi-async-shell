@@ -243,12 +243,17 @@ export class FeedbackController {
       },
     ]);
     const signals = merged.signals.slice(-MAX_SIGNAL_ROWS);
+    // The card's Source row is the reader's only cue about provenance, so it
+    // says which of the two stacks contributed instead of naming the spool
+    // whenever any stored entry happens to hold a signal.
+    const live = pending.length;
+    const earlier = spooled.reduce((total, entry) => total + entry.signals.length, 0);
     const card = renderFeedbackCard({
       frictions: signals,
       trace: merged.trace,
       environment: this.environment(),
       now: this.now(),
-      source: spooled.some((entry) => entry.signals.length > 0) ? "spool" : "session",
+      source: live > 0 && earlier > 0 ? "mixed" : earlier > 0 ? "spool" : "session",
     });
     const ui = this.ui;
     if (!ui) return undefined;

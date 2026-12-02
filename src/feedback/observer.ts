@@ -38,10 +38,12 @@ import {
   STATUS_VALUES,
   STREAM_VALUES,
   UNTIL_VALUES,
+  type AwaitMode,
   type FrictionErrorKind,
   type FrictionEvent,
   type FrictionEvidence,
   type FrictionKind,
+  type ReadMode,
   type TraceEntry,
   type TraceResult,
   type TraceShape,
@@ -705,7 +707,7 @@ function shapeOf(tool: string, input: Record<string, unknown>): TraceShape {
   if (scope) shape.scope = scope;
 
   if (tool === "shell_await") {
-    const mode = enumOf<"all" | "any">(input.mode, AWAIT_MODE_VALUES);
+    const mode = enumOf<AwaitMode>(input.mode, AWAIT_MODE_VALUES);
     if (mode) shape.mode = mode;
     const until = asRecord(input.until);
     const kind = enumOf<"exit" | "ready" | "pattern">(until?.kind, UNTIL_VALUES);
@@ -718,7 +720,7 @@ function shapeOf(tool: string, input: Record<string, unknown>): TraceShape {
   }
 
   if (tool === "shell_read") {
-    const mode = enumOf<"tail" | "head" | "offset" | "grep">(input.mode, READ_MODE_VALUES);
+    const mode = enumOf<ReadMode>(input.mode, READ_MODE_VALUES);
     if (mode) shape.mode = mode;
     const stream = enumOf<"combined" | "stdout" | "stderr" | "ptyView">(input.stream, STREAM_VALUES);
     if (stream) shape.stream = stream;
@@ -801,6 +803,19 @@ function countOf(value: unknown): number | undefined {
 export function classifyError(errorText: string | undefined): FrictionErrorKind {
   if (typeof errorText !== "string") return "internal";
   const text = errorText.trim();
+  if (text === "") return "internal";
+  // A failed result can carry several text blocks, joined with newlines. The
+  // rules are matched line by line so an anchored one still sees the start of
+  // the line it was written for, and the first recognised line decides.
+  for (const line of text.split("\n")) {
+    const kind = classifyLine(line.trim());
+    if (kind !== "internal") return kind;
+  }
+  return "internal";
+}
+
+/** One line of a failure message, reduced to the kind it names. */
+function classifyLine(text: string): FrictionErrorKind {
   if (text === "") return "internal";
   if (/^unknown handle:/i.test(text)) return "unknown-handle";
   if (/is not owned by this pi process/i.test(text)) return "not-owned";

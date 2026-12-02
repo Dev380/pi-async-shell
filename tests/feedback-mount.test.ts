@@ -156,6 +156,45 @@ test("a failed tool's message is classified, never stored", async () => {
   assert.equal(spool.includes("sh_secret01"), false, "the handle from the message never travels");
 });
 
+test("an error message in a later text block is still classified", async () => {
+  const dir = tempCwd("pas-mount-");
+  const mount = fakePi();
+  mountFeedback(mount.pi, { dir, extensionVersion: "0.2.4", piVersion: "1.6.0" });
+  const { ui } = fakeUi({ select: () => OPT_IN_CHOICES[0] });
+  const ctx = context(ui, { hasUI: false });
+
+  await mount.emit("session_start", { reason: "new" }, ctx);
+  await mount.emit("agent_start", {}, ctx);
+  await mount.emit(
+    "tool_call",
+    { toolName: "shell_read", toolCallId: "read-x", input: { id: "sh_secret02" } },
+    ctx,
+  );
+  // A result may carry an image or a thinking block, or a generic line, ahead
+  // of the message that names the kind. Reading only the first text block made
+  // every one of those an "internal" error.
+  await mount.emit(
+    "tool_result",
+    {
+      toolName: "shell_read",
+      toolCallId: "read-x",
+      input: { id: "sh_secret02" },
+      isError: true,
+      content: [
+        { type: "image", data: "AAAA", mimeType: "image/png" },
+        { type: "text", text: "the call failed" },
+        { type: "text", text: "unknown handle: sh_secret02" },
+      ],
+    },
+    ctx,
+  );
+  await mount.emit("agent_settled", { aborted: false }, ctx);
+
+  const spool = readFileSync(join(dir, "pending-feedback.json"), "utf8");
+  assert.ok(spool.includes("unknown-handle"), "the kind on a later line reaches the spool");
+  assert.equal(spool.includes("sh_secret02"), false, "and the handle still never travels");
+});
+
 test("a headless settlement opens no dialog and spools a zero-payload trace", async () => {
   const dir = tempCwd("pas-mount-");
   const mount = fakePi();

@@ -177,6 +177,17 @@ test("a spool card says the signals came from an earlier session", () => {
   assert.ok(card.includes("| Source | an earlier session (local spool) |"));
 });
 
+test("a card built from a spool and the live session names both", () => {
+  const card = renderFeedbackCard({
+    frictions: [hostileFriction()],
+    trace: [hostileTrace()],
+    environment,
+    now: NOW,
+    source: "mixed",
+  });
+  assert.ok(card.includes("| Source | this session and an earlier one (local spool) |"));
+});
+
 test("shape formatting refuses a value outside its set and drops an unknown key", () => {
   const shape = { binding: "socket", scope: "session", command: "ls" } as unknown as TraceShape;
   assert.equal(formatShape(shape), "scope=session");
@@ -336,6 +347,47 @@ test("many signals still fit the printed budget and keep the end of the run", ()
   assert.equal(total, 200, "every call is printed or counted");
 });
 
+test("every signal's own row survives the budget before the tail does", () => {
+  const trace = Array.from({ length: 200 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" }));
+  const anchors = [20, 60, 110, 160];
+  const frictions = anchors.map((index, position) =>
+    hostileFriction({ id: "f" + position, trace: [index] }),
+  );
+  const items = selectTrace(trace, frictions);
+  const printed = new Set(
+    items.filter((item) => item.kind === "row").map((item) => (item.kind === "row" ? item.entry.index : 0)),
+  );
+  for (const anchor of anchors) {
+    assert.ok(printed.has(anchor), "the row a signal names must be printed, not folded into a count");
+  }
+  assert.ok(printed.has(200), "the end of the run is still the last thing dropped");
+  assert.ok(items.length <= MAX_TRACE_ROWS, "the 40 line budget still holds");
+  const total = items.reduce((sum, item) => sum + (item.kind === "gap" ? item.count : 1), 0);
+  assert.equal(total, 200, "every call is still printed or counted");
+});
+
+test("a card holding every signal a turn can produce still prints each anchor", () => {
+  const trace = Array.from({ length: 200 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" }));
+  // The observer caps a session at FRICTION_CAPACITY signals, so one report can
+  // hold this many anchors and still has to show every one of them.
+  const anchors = Array.from({ length: 16 }, (_, position) => 10 + position * 12);
+  const frictions = anchors.map((index, position) =>
+    hostileFriction({ id: "f" + position, trace: [index] }),
+  );
+  const items = selectTrace(trace, frictions);
+  const printed = new Set(
+    items.filter((item) => item.kind === "row").map((item) => (item.kind === "row" ? item.entry.index : 0)),
+  );
+  assert.deepEqual(
+    anchors.filter((anchor) => !printed.has(anchor)),
+    [],
+    "every row a signal names is printed, not replaced by a count",
+  );
+  assert.ok(items.length <= MAX_TRACE_ROWS, "the budget still holds");
+  const total = items.reduce((sum, item) => sum + (item.kind === "gap" ? item.count : 1), 0);
+  assert.equal(total, 200, "and every call is still printed or counted");
+});
+
 test("selectTrace falls back to the tail when a signal names no row", () => {
   const trace = Array.from({ length: 60 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" }));
   const items = selectTrace(trace, [hostileFriction()]);
@@ -355,11 +407,36 @@ test("a long run of tools the allowlist cannot name is folded to three rows", ()
   assert.equal(gaps[0]?.kind === "gap" ? gaps[0].count : 0, 17);
 });
 
+test("folding an unnamed tool run keeps the signal's own row", () => {
+  const trace = Array.from({ length: 12 }, (_, index) =>
+    hostileTrace({ index: index + 1, tool: "codemode" }),
+  );
+  const items = selectTrace(trace, [hostileFriction({ trace: [1] })]);
+  assert.ok(
+    items.some((item) => item.kind === "row" && item.entry.index === 1),
+    "the row the signal names must not be folded into a gap",
+  );
+  assert.ok(items.length <= MAX_TRACE_ROWS);
+  const omitted = items.reduce((sum, item) => sum + (item.kind === "gap" ? item.count : 0), 0);
+  assert.equal(items.filter((item) => item.kind === "row").length + omitted, 12);
+});
+
 test("a signal that names no row prints a dash, and one that names rows prints them", () => {
   assert.equal(formatAnchors(undefined), "—");
   assert.equal(formatAnchors([]), "—");
   assert.equal(formatAnchors([7, 9]), "#7, #9");
   assert.equal(formatAnchors([Number.NaN, -1]), "—");
+  assert.equal(
+    formatAnchors([1, 2, 3, 4, 5, 6]),
+    "#1, #2, #3, #4 +2 more",
+    "a cell that cannot hold every anchor says how many it left out",
+  );
+  assert.equal(
+    formatAnchors([4, 9], new Set([9])),
+    "#4 (not printed), #9",
+    "a row the trace does not print is marked instead of named plainly",
+  );
+  assert.equal(formatAnchors([4, 9], new Set([4, 9])), "#4, #9", "a printed row carries no marker");
 });
 
 test("an issue URL is pre-filled, labelled, and encoded", () => {

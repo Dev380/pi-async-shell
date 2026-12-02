@@ -43,20 +43,29 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+/** Most error text read for a classification. The message is matched and dropped. */
+export const MAX_ERROR_TEXT = 4_096;
+
 /**
- * The first text block of a result.
+ * The text blocks of a failed result, joined in order.
  *
- * A failed tool puts its message here. The observer classifies it into a
- * closed-set kind and drops it, so no message reaches a trace row or a card.
+ * A failed tool puts its message in a text block, not always the first one: a
+ * result may carry an image or a thinking block ahead of it. Reading only the
+ * first block made those failures classify as `internal`. The text is matched
+ * into a closed-set kind and then dropped, so no message outlives this call.
  */
-function firstText(content: unknown): string | undefined {
+function errorTextOf(content: unknown): string | undefined {
   if (!Array.isArray(content)) return undefined;
+  let text = "";
   for (const block of content) {
     if (!block || typeof block !== "object") continue;
     const record = block as Record<string, unknown>;
-    if (record.type === "text" && typeof record.text === "string") return record.text;
+    if (record.type !== "text" || typeof record.text !== "string") continue;
+    if (record.text === "") continue;
+    text = text === "" ? record.text : `${text}\n${record.text}`;
+    if (text.length >= MAX_ERROR_TEXT) break;
   }
-  return undefined;
+  return text === "" ? undefined : text.slice(0, MAX_ERROR_TEXT);
 }
 
 export function mountFeedback(pi: ExtensionAPI, options: FeedbackMountOptions): void {
@@ -104,7 +113,7 @@ export function mountFeedback(pi: ExtensionAPI, options: FeedbackMountOptions): 
       input: asRecord(event.input),
       isError: event.isError,
       structuredContent: event.structuredContent,
-      errorText: event.isError ? firstText(event.content) : undefined,
+      errorText: event.isError ? errorTextOf(event.content) : undefined,
     });
   });
 

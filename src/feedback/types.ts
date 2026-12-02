@@ -105,6 +105,12 @@ export function isShellTool(name: string): name is ShellToolName {
 /** A trace row may name a shell tool or the synchronous tool it fell back to. */
 export const TRACE_TOOL_NAMES: readonly string[] = [...SHELL_TOOL_NAMES, "bash"];
 
+/** The modes `shell_await` accepts. */
+export type AwaitMode = "all" | "any";
+
+/** The modes `shell_read` accepts. `all` is a bounded head read the registry serves. */
+export type ReadMode = "tail" | "head" | "offset" | "grep" | "all";
+
 /**
  * The parameter shapes a trace may carry.
  *
@@ -117,7 +123,7 @@ export interface TraceShape {
   scope?: "session" | "workspace";
   ladder?: "graceful" | "force";
   /** `shell_await` mode, or `shell_read` mode. The two never share a call. */
-  mode?: "all" | "any" | "tail" | "head" | "offset" | "grep";
+  mode?: AwaitMode | ReadMode;
   stream?: "combined" | "stdout" | "stderr" | "ptyView";
   until?: "exit" | "ready" | "pattern";
   waitMs?: number;

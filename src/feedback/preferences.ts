@@ -199,7 +199,6 @@ export function mergeIncidents(incidents: readonly SpoolEntry[]): {
   const signals: FrictionEvent[] = [];
   const trace: TraceEntry[] = [];
   for (const group of groupIncidents(incidents)) {
-    const base = trace.length;
     const positionOf = new Map<number, number>();
     for (const row of group.trace) {
       positionOf.set(row.index, trace.length + 1);
@@ -216,8 +215,12 @@ export function mergeIncidents(incidents: readonly SpoolEntry[]): {
           ? tail
           : anchors
               .filter((value) => typeof value === "number" && Number.isFinite(value))
+              // A group's own `positionOf` is the isolation: a value it
+              // returns is a row of this incident, numbered after the rows
+              // already emitted. A cross-incident comparison here would be a
+              // guard that can never reject.
               .map((value) => positionOf.get(value))
-              .filter((value): value is number => value !== undefined && value > base);
+              .filter((value): value is number => value !== undefined);
       signals.push({ ...signal, trace: [...new Set(remapped)].sort((left, right) => left - right) });
     }
   }
@@ -262,11 +265,17 @@ function groupIncidents(incidents: readonly SpoolEntry[]): SpoolEntry[] {
     }
     existing.trace.sort((left, right) => left.index - right.index);
     existing.recordedAt = incident.recordedAt;
-    const seenSignals = new Set(existing.signals.map((signal) => signal.id));
+    const signalPosition = new Map(existing.signals.map((signal, index) => [signal.id, index]));
     for (const signal of incident.signals) {
-      if (seenSignals.has(signal.id)) continue;
-      seenSignals.add(signal.id);
-      existing.signals.push(signal);
+      const position = signalPosition.get(signal.id);
+      if (position === undefined) {
+        signalPosition.set(signal.id, existing.signals.length);
+        existing.signals.push(signal);
+        continue;
+      }
+      // A snapshot contains the signal's current state. The later one may have
+      // a new errorKind, another anchor, or a recovery the first one did not.
+      existing.signals[position] = signal;
     }
   }
   return groups;
