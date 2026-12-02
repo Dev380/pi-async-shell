@@ -4,23 +4,23 @@
 
 # pi-async-shell
 
-Durable asynchronous shell commands for Pi. A dev server, slow build, test suite, or interactive CLI returns a handle immediately instead of blocking the turn, writes searchable logs to disk from spawn, accepts PTY keystrokes, and can survive a Pi restart.
+Supervised async, background, and interactive shell executions for Pi. Start a dev server, slow build, test suite, or interactive CLI without blocking the turn: output streams to searchable on-disk logs from spawn, a real PTY accepts keystrokes, and executions can outlive a Pi restart.
 
 [中文说明](README.zh-CN.md)
 
 Status: beta · 0.x, so the API can change in a minor release · Linux only for now.
 
-## Why not just Pi's built-in `bash` or a basic background extension?
+## Why `scope` × `binding` instead of "background"?
 
-Pi's built-in `bash` tool blocks until a process exits and cannot drive a long-lived dev server or an interactive prompt. Most background-task extensions spawn detached children, but force the agent into polling loops, dump multi-kilobyte logs into the context window, lose processes across a Pi restart, or hang when a command asks `[y/N]`.
+Pi's built-in `bash` tool blocks until a process exits and cannot drive a long-lived dev server or an interactive prompt. Most background extensions spawn detached children, because "run it in the background" bundles three independent choices — **who reaps the process**, **whether a terminal is attached**, and **when the caller waits** — into one flag. Fusing them forces the agent into polling loops, kills children with `SIGPIPE` when Pi exits, dumps multi-kilobyte logs into the context window, or hangs on `[y/N]`.
 
-`pi-async-shell` solves those failure modes directly:
+`pi-async-shell` splits those axes into `scope: "session" | "workspace"`, `binding: "pipe" | "pty"`, and `shell_await`:
 
 - **Wait for readiness without polling.** `shell_await` blocks until process exit, an output regex (e.g., `Listening on :3000`), or a `$PI_ASYNC_SHELL_EXEC_DIR/ready` marker file. One tool call replaces 7–8 sleep-and-poll turns.
 - **Search 200k-line logs without context bloat.** `stdout`, `stderr`, and `combined` streams are file-backed from spawn. `shell_read({ mode: "grep" })` extracts only the matching lines and context instead of pouring megabytes into the model prompt. At the log cap, recording stops while output keeps draining, so a chatty build is never killed for output volume.
 - **Drive interactive CLIs and TUIs.** `binding: "pty"` allocates a real disk-backed terminal. The agent waits for a prompt without a trailing newline, sends text or key chords via `shell_send`, and inspects the rendered terminal screen via `stream: "ptyView"`.
-- **Survive a Pi crash or restart.** `scope: "workspace"` jobs live outside the Pi process and are automatically adopted by a later session with full log history intact. `shell_promote` upgrades a live session job to workspace ownership in place—no restart, no lost output.
-- **Wake the agent on completion.** When an unawaited background command finishes mid-turn, it steers a notification with the exit code and a bounded output excerpt into the agent's next decision. Fast commands that finish within `inlineSettleMs` (default 1000 ms) return their result directly in `shell_start` with no extra `shell_await`. A single-shot `pi -p` or `--mode json` run is not exempt: its settle boundary waits for live, unready session work, so the completion resumes the run instead of dying with the session.
+- **Survive a Pi crash or restart.** `scope: "workspace"` executions live outside the Pi process and are automatically adopted by a later session with full log history intact. `shell_promote` upgrades a live `session` execution to `workspace` ownership in place—no restart, no lost output.
+- **Wake the agent on completion.** When an unawaited `session` execution finishes mid-turn, it steers a notification with the exit code and a bounded output excerpt into the agent's next decision. Fast commands that finish within `inlineSettleMs` (default 1000 ms) return their result directly in `shell_start` with no extra `shell_await`. A single-shot `pi -p` or `--mode json` run is not exempt: its settle boundary waits for live, unready session work, so the completion resumes the run instead of dying with the session.
 - **Report tool friction without handing over a session.** The extension watches its own calls for four contract-friction patterns — a hard failure, a fallback to synchronous `bash`, status polling, and PTY keystrokes that stopped changing the screen — and asks once, after the turn, whether to send a structural trace. The card is built from an allowlist that never copies a command, path, environment value, keystroke, regex, or output line, and you review it in an editor before anything leaves the machine. Headless `pi -p` runs keep a bounded local trace for `/async-shell-feedback`.
 
 ## Measured against `bash` and 8 npm background extensions
@@ -118,14 +118,14 @@ const failures = await shell_read({
 | `shell_cancel` | Run the graceful-to-force signal ladder and verify that the entire process tree is gone. |
 | `shell_status` | Inspect one handle or all active handles (point-in-time snapshot, not a polling primitive). |
 
-## Choose ownership and I/O independently
+## The 2 × 2 execution space: ownership × I/O
 
-| Setting | Behavior |
-|---|---|
-| `scope: "session"` (default) | Survives across turns and `/reload`; in a single-shot `pi -p` run, live unready work holds the settle boundary until it completes or becomes ready; cleaned up when the owning Pi session exits. |
-| `scope: "workspace"` | Survives a Pi process exit or crash and is adopted by the next session in that workspace. |
-| `binding: "pipe"` (default) | Separate `stdout` and `stderr` files plus `combined` output. Refuses stdin. |
-| `binding: "pty"` | Real disk-backed pseudo-terminal, key input via `shell_send`, and rendered viewport reads via `ptyView`. |
+Every cell combines freely, with no multiplexer and no respawn on `shell_promote`:
+
+| Scope \ Binding | `binding: "pipe"` (default — `stdout`, `stderr`, `combined` files; no stdin) | `binding: "pty"` (disk-backed terminal, `shell_send`, `ptyView` screen) |
+|---|---|---|
+| **`scope: "session"`** (default — outlives the turn and `/reload`; holds `pi -p` settle until ready or done; reaped on session exit) | **Companion service.** Dev server, watcher, or test run tied to the current Pi session. | **Agent-driven CLI / TUI.** Interactive prompt or REPL that closes with the session. |
+| **`scope: "workspace"`** (outlives a Pi exit or crash; re-adopted by the next session in the workspace) | **Durable batch.** Multi-hour build, training run, or migration whose logs survive Pi restarts. | **Resident terminal.** Long-lived interactive session that survives Pi restarts with stdin intact. |
 
 ## Documentation
 
