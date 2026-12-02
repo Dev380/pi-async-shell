@@ -4,6 +4,32 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Added
+
+- A friction signal names the trace rows it came from, and the card prints them. `FrictionEvent.trace` holds the `TraceEntry.index` values a detector fired on, and `renderFeedbackCard` selects each signal's window (`TRACE_INCIDENT_BEFORE` / `TRACE_INCIDENT_AFTER`) plus the end of the run (`TRACE_TAIL_ROWS`) inside the same 40-row budget. A skipped span prints as a counted `⋯` row, and a run of tools the allowlist cannot name folds to `MAX_OTHER_RUN` rows. The first real report, issue #2, was the reason: it recorded a `shell_await` failure at row 2, printed rows 361 to 400, and left 28 of those 40 rows naming a tool as `other`.
+- A hard failure carries a closed-set `errorKind` — `unknown-handle`, `not-owned`, `invalid-input`, `invalid-pattern`, `no-registry`, `read-only`, `aborted` or `internal` — classified from the tool's own message while the result is in hand. The message is matched and dropped, so the enum reaches a card without the handle or path that named it.
+- A `shell_await` records what the wait did: `waitedMs`, `waitClamped`, `timedOutWaiting`, `outcomeCount` and `stillRunningCount`. `shell_await` also reports the wait it granted as `waitMs` in its structured result, so a request above the 50 s ceiling is visible to the caller and not only in the note.
+- `shell_read` `mode: "all"` reaches a trace. It was accepted by the tool and missing from `READ_MODE_VALUES`, so a call whose mode was the interesting part printed `ids=1` and nothing else.
+
+### Changed
+
+- A hard failure the agent answers with a successful retry no longer opens a dialog. It stays in the buffer, so `/async-shell-feedback file` still reports it with "answered by the agent", and a second failure of the same tool in that turn reopens it. Issue #2 asked a person about a call the agent had already fixed.
+- The `bash-fallback` signal reads "bash after a shell failure or cancel" instead of "fallback to bash". The detector measures a sequence, not intent, and it fires on a cancel as well as a failure; the recovery rule below shows how often the agent had already fixed the call.
+- The manual report merges every incident with its own trace instead of pairing every spooled signal with one session's rows, so a signal from an earlier session no longer points at a row that run never produced.
+
+### Fixed
+
+- A `bash` call no longer counts as a workaround after the agent already recovered. A successful call to the tool that failed clears the failure marker, so the sequence in issue #2 — a guessed handle, a `shell_status` that found the real one, two successful awaits, then an unrelated `bash` call 28.5 s later — produces one hard failure and no fallback signal.
+- A failure marker no longer survives the turn that produced it. The next turn's `bash` call answers a new decision, and the old failure was being offered as its cause.
+- A signal's row survives the trace ring. The observer keeps 128 rows, so a failure at row 2 of a 400-row run was named by the signal table and already evicted from the trace it pointed at. Rows a signal names are copied into a bounded pinned buffer (`PINNED_CAPACITY`) and returned by `trace()`, which is what makes the report checkable in a long run.
+- A recovery is per tool, not per marker. A turn in which two tools fail could only ever answer the last one, because the fallback marker holds one failure; the other stayed open and promptable. Resolution now looks up the tool that succeeded.
+- Two `bash` calls pending at once each keep their own row. The pending anchor was a single slot, so the second call overwrote the first and that signal printed its failing row and no call after it.
+- A repeated failure names the row that is still open. The signal stays one per tool and turn, but `reopenFailure` now adds the new row; before, the card printed the classification of the latest failure beside the row of the first.
+- A headless run's spooled snapshots no longer duplicate calls. Each turn appends a snapshot of the whole trace, so the merge printed the same call once per snapshot and invented a longer chronology; entries now carry a session id, and `mergeIncidents` groups, unites by row index, and renumbers once.
+- A signal from a 0.2.6 spool keeps its evidence. An entry with no anchors was answered with the tail of the whole merged trace, which the live session could push out entirely; it is now pointed at the end of its own incident.
+- The card's 40-row budget counts printed lines rather than selected rows, so a long `⋯` count can no longer push the table past the budget, and the end of the run is the last thing dropped instead of the first.
+- A `⋯` count is a difference of trace indices, not of array positions, so a row pinned out of the ring is still counted as a call the reader was not shown.
+
 ## [0.2.6] - 2026-12-02
 
 ### Changed

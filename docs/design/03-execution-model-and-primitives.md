@@ -140,6 +140,7 @@ interface ShellAwaitParams {
 interface ShellAwaitResult {
   settled: boolean;              // every requested handle reached a terminal state
   timedOutWaiting: boolean;      // the wait ended by deadline or abort, not by satisfaction
+  waitMs: number;                // the wait granted, after the tool applied its ceiling
   matched?: { id: string; line: string; byteOffset: number };
   outcomes: ShellHandle[];       // handles that were terminal when the wait returned
   stillRunning: ShellHandle[];   // handles not terminal then, including a pattern match on a live one

@@ -116,6 +116,12 @@ machine classifies four high-signal friction patterns:
 | **Polling Anti-pattern** | Consecutive `shell_status` or `shell_read` calls against the same handle without an intervening `shell_await` or `shell_send`. | Single deliberate `shell_status` inspection. |
 | **PTY Interaction Blindness** | Repeated `shell_send` calls on a `pty` handle with unchanged `ptyView` output, ending in `shell_cancel`. | Normal multi-step interactive TUI sessions where `ptyView` advances. |
 
+ADR 0011 narrowed the fallback row after the first real report. A `bash` call
+counts only when the failure or cancel came from the same turn and the tool that
+failed has not succeeded since, and the signal is labelled "bash after a shell
+failure or cancel". The same ADR anchors each signal to the trace rows it came
+from, which this table did not require.
+
 ### 3. Post-Turn Confirmation and Zero-Payload Telemetry Skeleton
 
 When `agent_settled` fires with at least one unprompted friction event in the
@@ -129,7 +135,11 @@ ring buffer (and preferences + cooldown allow):
    - Included: extension version, Pi host version, OS/Node version, friction
      category, sequence of tool names, state transitions, durations, parameter
      *shape* flags (e.g. `binding`, `scope`, `mode`, `stream`, `hasRegex`,
-     `waitMs`), and result enums (`status`, `exitSource`, `truncated`).
+     `waitMs`), result enums (`status`, `exitSource`, `truncated`), a
+     `shell_await`'s outcome (`settled`, `timedOutWaiting`, `waitedMs`,
+     `waitClamped`, `outcomeCount`, `stillRunningCount`), and a hard failure's
+     closed-set `errorKind`. The counts are bounded numbers and `errorKind` is
+     an enum; a message, a handle, a path, or a pattern still cannot travel.
    - Physically excluded: `command`, `cwd`, `env`, `text` sent to PTY,
      `pattern`/`regex` literals, `stdout`/`stderr`/`ptyView` content, and file
      paths.

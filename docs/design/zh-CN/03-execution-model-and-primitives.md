@@ -140,6 +140,7 @@ interface ShellAwaitParams {
 interface ShellAwaitResult {
   settled: boolean;              // 所有请求的句柄都到达终态
   timedOutWaiting: boolean;      // 等待因截止或中断结束，而不是因满足条件
+  waitMs: number;                // 工具应用上限后实际授予的等待时长
   matched?: { id: string; line: string; byteOffset: number };
   outcomes: ShellHandle[];       // 等待返回时已处于终态的句柄
   stillRunning: ShellHandle[];   // 当时未终态的句柄，包括被模式匹配到的活动句柄
