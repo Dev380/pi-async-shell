@@ -500,11 +500,17 @@ card selects rows instead of taking the tail:
 
 - Every anchor contributes `TRACE_INCIDENT_BEFORE` rows before it and
   `TRACE_INCIDENT_AFTER` after it.
-- `TRACE_TAIL_ROWS` rows from the end are chosen first and dropped last, so the
-  report still says how the run ended.
+- `TRACE_TAIL_ROWS` rows from the end are chosen first but dropped before any
+  anchor, so the report still says how the run ended whenever the budget has
+  room for both.
 - `MAX_TRACE_ROWS` bounds printed lines, not selected rows: a `⋯` count costs a
-  line too, so the window shrinks, and then the oldest selected row goes, until
-  the rendered table fits.
+  line too, so the budget is spent in three tiers, oldest position first within
+  each — the context around a signal, then the tail, then the rows a signal
+  names. ADR 0012 records the tie-break; before it, a four-signal card printed
+  rows 110 and 160, named `#20` and `#60`, and showed the end of the run.
+- An anchor the budget could not reach prints as `#12 (not printed)`, and a cell
+  holding more than `MAX_ANCHOR_ROWS` anchors ends with `+N more`, so the table
+  never names a row the reader was not given and never truncates in silence.
 - A skipped span prints as one `⋯` row with the count, and so does a run of
   tools the allowlist cannot name longer than `MAX_OTHER_RUN`. The count is a
   difference of trace indices, so a row a signal pinned is still counted when it
@@ -523,6 +529,14 @@ A trace with no anchors, which is what a spool written by 0.2.6 holds, is
 pointed at the end of its own incident by the merge. `selectTrace` is exported
 and tested on its own, because the selection is the part that silently loses
 evidence.
+
+The card's Source row says which stacks contributed: this session, an earlier one
+from the local spool, or both. It is the reader's only cue about provenance, so
+it names what the card actually holds rather than the spool whenever a stored
+entry happens to carry a signal. The failure classifier reads every text block of
+a failed result, line by line, because a result can put an image or a generic
+line ahead of the message that names the kind; the text is matched and dropped,
+so nothing but the enum survives the call.
 
 The card also merges incidents before it renders. A headless run appends a
 snapshot of its whole trace every turn, so `mergeIncidents` groups the entries of
@@ -554,8 +568,8 @@ dismissal.
 | Contract | Evidence |
 |---|---|
 | Detection is deterministic and payload-free | `tests/feedback-observer.test.ts` (both directions of all four rules), `tests/feedback-card.test.ts` (a card built from hostile fields) |
-| A signal keeps its evidence | `tests/feedback-card.test.ts` ("a signal's rows survive a tail long enough to push them out", "selectTrace keeps a window around each anchor and counts the gaps"), `tests/feedback-preferences.test.ts` ("merging incidents numbers rows once and moves each signal's anchors with its own rows") |
+| A signal keeps its evidence | `tests/feedback-card.test.ts` ("a signal's rows survive a tail long enough to push them out", "selectTrace keeps a window around each anchor and counts the gaps", "every signal's own row survives the budget before the tail does", "a card holding every signal a turn can produce still prints each anchor"), `tests/feedback-preferences.test.ts` ("merging incidents numbers rows once and moves each signal's anchors with its own rows", "a later snapshot replaces a signal's mutable state") |
 | A recovered failure is not a fallback | `tests/feedback-observer.test.ts` ("a successful retry of the failed tool is a recovery, not a fallback", "a failure marker does not survive the turn that produced it", "a different tool succeeding does not clear the failure marker") |
-| Prompting is deferred and interactive-only | `tests/feedback-controller.test.ts` (opt-in, cooldown, headless spool), `tests/feedback-mount.test.ts` (hooks and the command) |
+| Prompting is deferred and interactive-only | `tests/feedback-controller.test.ts` (opt-in, cooldown, headless spool), `tests/feedback-mount.test.ts` (hooks and the command, "an error message in a later text block is still classified") |
 | Delivery degrades without losing the card | `tests/feedback-delivery.test.ts` (the issue, the unlabelled retry, the fallback) |
 | A hand-edited preference or spool is tolerated | `tests/feedback-preferences.test.ts` |

@@ -29,6 +29,10 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 - A signal from a 0.2.6 spool keeps its evidence. An entry with no anchors was answered with the tail of the whole merged trace, which the live session could push out entirely; it is now pointed at the end of its own incident.
 - The card's 40-row budget counts printed lines rather than selected rows, so a long `⋯` count can no longer push the table past the budget, and the end of the run is the last thing dropped instead of the first.
 - A `⋯` count is a difference of trace indices, not of array positions, so a row pinned out of the ring is still counted as a call the reader was not shown.
+- The 40-row budget is spent on evidence before the end of the run. It dropped the oldest selected row whatever that row was, so a card with four signals printed traces 110 and 160, named `#20` and `#60` in its signal table, and printed the end of the run instead: a signal whose evidence the card had folded away. The context around a signal goes first, then the tail, then the oldest anchor, and a card holding the 16 signals one turn can produce prints all 16.
+- A signal table cannot name a row the trace did not print. An anchor the budget could not reach prints as `#12 (not printed)`, and a cell holding more than `MAX_ANCHOR_ROWS` anchors ends with `+N more` instead of truncating in silence.
+- A failure whose message sits in a later text block is classified. Only the first text block was read, so a result that carried an image, a thinking block or a generic line ahead of the error arrived as `internal`. The classifier now reads each line in order and keeps the first closed-set kind it recognises.
+- The card's Source row says which stacks contributed. A report holding the live session and a spooled one said only "an earlier session (local spool)", because any stored signal was enough to name the spool.
 
 ## [0.2.6] - 2026-12-02
 
