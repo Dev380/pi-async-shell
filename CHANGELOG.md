@@ -4,6 +4,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-02
+
 ### Changed
 
 - Bridge "background" search intent to the `scope` × `binding` execution model at the discovery surface without reintroducing retired design terms: `package.json` description and keywords, `skills/async-shell/SKILL.md` trigger description, and both READMEs (which now present the 2 × 2 `session`/`workspace` × `pipe`/`pty` space up front).
@@ -211,7 +213,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.6
 [0.2.5]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.5
 [0.2.4]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.4
 [0.2.3]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.3
