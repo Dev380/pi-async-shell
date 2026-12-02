@@ -2,7 +2,7 @@
   "name": "pi-async-shell",
   "version": "0.2.5",
   "packageManager": "pnpm@12.21.0",
-  "description": "Durable asynchronous shell commands for Pi with bounded waits, searchable logs, PTY input, and workspace recovery.",
+  "description": "Supervised async, background, and interactive shell executions for Pi — session/workspace ownership, readiness waits, searchable logs, and PTY input.",
   "type": "module",
   "license": "MPL-2.0",
   "author": "Zhuocheng-Lang",
@@ -12,8 +12,12 @@
     "pi",
     "shell",
     "async",
-    "pty",
     "background",
+    "background-shell",
+    "pty",
+    "interactive",
+    "dev-server",
+    "process-supervision",
     "durable"
   ],
   "repository": {
