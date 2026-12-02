@@ -268,6 +268,8 @@ export function formatEvidence(friction: FrictionEvent): string {
     parts.push(formatDuration(duration(evidence.gapMs)) + " later");
   }
   if (evidence.screenChanged === false) parts.push("screen unchanged");
+  // A manual report keeps what a prompt no longer interrupts for, so it says so.
+  if (friction.resolved === true) parts.push("answered by the agent");
   return parts.length === 0 ? "—" : parts.join(", ");
 }
 

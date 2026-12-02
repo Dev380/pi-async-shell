@@ -20,7 +20,7 @@
  * | Signal | Fires when | Does not fire when |
  * |---|---|---|
  * | hard failure | a `shell_*` result is an error | a user command exits non-zero: that is a normal outcome |
- * | bash fallback | a synchronous `bash` call follows a `shell_*` failure or cancel within the window | `bash` runs on its own |
+ * | bash fallback | a synchronous `bash` call follows a `shell_*` failure or cancel within the window, in the same turn, with no successful retry of the failed tool in between | `bash` runs on its own, the marker came from an earlier turn, or the agent recovered with the same tool |
  * | polling | the same handle is inspected live `POLL_THRESHOLD` times with no await or send in between | one deliberate inspection, a page through a finished log, or an offset page through a live one |
  * | PTY blindness | repeated sends left the rendered screen unchanged, and the work ended in `shell_cancel` | an interactive session whose screen advances |
  */
@@ -143,6 +143,8 @@ interface FallbackMarker {
   turn: number;
   after: "failure" | "cancelled";
   tool: string;
+  /** The signal this marker came from, so a recovery can mark it resolved. */
+  eventId?: string;
 }
 
 export interface FrictionObserverOptions {
@@ -228,6 +230,9 @@ export class FrictionObserver {
     if (result.isError) {
       // A thrown tool or a schema refusal is the extension failing. A command
       // that exits 1 arrives here as a successful result with status "failed".
+      // A repeated failure reopens the signal this turn already recorded, so a
+      // recovery that answered only the first call cannot leave it resolved.
+      this.reopenFailure(result.tool);
       this.recordFriction(
         "hard-failure",
         result.tool,
@@ -235,9 +240,20 @@ export class FrictionObserver {
         {},
         `${result.tool} returned an extension-level error`,
       );
-      this.fallback = { at, turn: this.turnValue, after: "failure", tool: result.tool };
+      this.fallback = {
+        at,
+        turn: this.turnValue,
+        after: "failure",
+        tool: result.tool,
+        eventId: this.failureEventId(result.tool),
+      };
       return;
     }
+
+    // A successful call to the tool that failed is a recovery, not a fallback.
+    // The agent corrected its own call; keeping the marker would report the
+    // next unrelated bash call as a workaround for a failure already fixed.
+    this.clearRecovered(result.tool);
 
     switch (result.tool) {
       case "shell_start":
@@ -404,6 +420,12 @@ export class FrictionObserver {
   private consumeFallback(at: number): void {
     const marker = this.fallback;
     if (!marker) return;
+    // A marker belongs to the run that produced it. The next turn's bash call
+    // answers a new decision, and the old failure is not evidence for it.
+    if (marker.turn !== this.turnValue) {
+      this.fallback = undefined;
+      return;
+    }
     this.fallback = undefined;
     const gapMs = at - marker.at;
     if (gapMs < 0 || gapMs > FALLBACK_WINDOW_MS) return;
@@ -414,6 +436,42 @@ export class FrictionObserver {
       { after: marker.after, gapMs },
       `${marker.tool}${marker.after === "failure" ? " failed" : " was cancelled"}, then bash ran instead`,
     );
+  }
+
+  /**
+   * Drop a failure marker the agent already answered with the same tool.
+   *
+   * Only a failure is cleared, and only by the tool that failed: a cancel is
+   * the agent abandoning work, which a later success elsewhere does not undo.
+   */
+  private clearRecovered(tool: string): void {
+    const marker = this.fallback;
+    if (!marker) return;
+    if (marker.after !== "failure") return;
+    if (marker.turn !== this.turnValue) return;
+    if (marker.tool !== tool) return;
+    this.fallback = undefined;
+    const event = this.frictions.find((candidate) => candidate.id === marker.eventId);
+    if (event) event.resolved = true;
+  }
+
+  /** The signal this turn recorded for a tool, which is one per tool and turn. */
+  private failureEventId(tool: string): string | undefined {
+    return this.frictions.find(
+      (event) =>
+        event.kind === "hard-failure" && event.tool === tool && event.turn === this.turnValue,
+    )?.id;
+  }
+
+  /** A second failure of the same tool in one turn makes the signal unresolved again. */
+  private reopenFailure(tool: string): void {
+    const event = this.frictions.find(
+      (candidate) =>
+        candidate.kind === "hard-failure" &&
+        candidate.tool === tool &&
+        candidate.turn === this.turnValue,
+    );
+    if (event) event.resolved = false;
   }
 
   private recordFriction(

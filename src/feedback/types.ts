@@ -19,8 +19,8 @@ import type { ShellStatus } from "../core/types.ts";
  * The four contract-friction patterns the observer classifies.
  *
  * `hard-failure` is the extension failing, which is never a command exiting
- * non-zero. `bash-fallback` is the agent abandoning the async contract for a
- * synchronous call. `polling` is C3 ("completion is an event, never a poll")
+ * non-zero. `bash-fallback` is a synchronous call after a failure the agent did
+ * not retry. `polling` is C3 ("completion is an event, never a poll")
  * failing in practice. `pty-blindness` is a terminal that stopped answering.
  */
 export type FrictionKind = "hard-failure" | "bash-fallback" | "polling" | "pty-blindness";
@@ -36,7 +36,11 @@ export const FRICTION_KINDS: readonly FrictionKind[] = [
 /** The one phrase a person reads for each signal. */
 export const FRICTION_LABELS: Readonly<Record<FrictionKind, string>> = {
   "hard-failure": "tool hard failure",
-  "bash-fallback": "fallback to bash",
+  // The detector measures correlation, not cause. A bash call after a failure
+  // or a cancel is the observation; calling it a fallback asserts the agent
+  // gave up, which the observer cannot see. Both triggers are named, because
+  // `observeCancel` fires this signal as well.
+  "bash-fallback": "bash after a shell failure or cancel",
   polling: "polling anti-pattern",
   "pty-blindness": "PTY interaction blindness",
 };
@@ -188,6 +192,15 @@ export interface FrictionEvent {
   at: number;
   /** True once a person has been asked about it, or it has been discarded. */
   prompted: boolean;
+  /**
+   * True when the agent answered this itself — it retried the tool that failed
+   * and the retry succeeded — before the turn ended.
+   *
+   * A resolved signal stays in the buffer for a manual report and does not open
+   * a dialog: interrupting a person to report a call the agent already fixed is
+   * the prompt fatigue ADR 0010 warns about.
+   */
+  resolved?: boolean;
 }
 
 /** Everything a card says about the machine it came from. */

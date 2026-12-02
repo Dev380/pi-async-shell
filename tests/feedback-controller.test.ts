@@ -484,6 +484,47 @@ test("an unknown argument says what the command accepts", async () => {
   assert.equal(log.notifications.at(-1)?.type, "warning");
 });
 
+test("a failure the agent fixed itself is recorded but never interrupts", async () => {
+  const { controller, log } = setup({ confirm: false });
+  savePreferences(controller.preferencesPath, { version: 1, mode: "prompt" });
+  idleTurn(controller);
+  const input = { ids: "sh_1", waitMs: 30_000 };
+  controller.onToolCall({ tool: "shell_await", toolCallId: "bad", input });
+  controller.onToolResult({ tool: "shell_await", toolCallId: "bad", input, isError: true });
+  controller.onToolCall({ tool: "shell_await", toolCallId: "good", input });
+  controller.onToolResult({
+    tool: "shell_await",
+    toolCallId: "good",
+    input,
+    isError: false,
+    structuredContent: { settled: true, outcomes: [], stillRunning: [] },
+  });
+  await controller.onSettled({ aborted: false });
+  assert.equal(log.confirms.length, 0, "a call the agent already answered is not an interruption");
+  assert.equal(controller.observer.signals()[0]?.resolved, true);
+  assert.equal(controller.observer.takePending().length, 1, "and it stays available for a manual report");
+});
+
+test("a self-healed failure still reaches the manual report", async () => {
+  const { controller, dir } = setup({ hasUI: false });
+  idleTurn(controller);
+  const input = { ids: "sh_1", waitMs: 30_000 };
+  controller.onToolCall({ tool: "shell_await", toolCallId: "bad", input });
+  controller.onToolResult({ tool: "shell_await", toolCallId: "bad", input, isError: true });
+  controller.onToolCall({ tool: "shell_await", toolCallId: "good", input });
+  controller.onToolResult({
+    tool: "shell_await",
+    toolCallId: "good",
+    input,
+    isError: false,
+    structuredContent: { settled: true },
+  });
+  await controller.onSettled({ aborted: false });
+  await controller.runSlashCommand("file");
+  const report = readFileSync(join(dir, "last-report.md"), "utf8");
+  assert.ok(report.includes("answered by the agent"), "the reader is told the agent already fixed it");
+});
+
 test("a spool from an earlier session is offered to the manual command", async () => {
   const { controller, dir } = setup({ hasUI: false });
   writeFileSync(

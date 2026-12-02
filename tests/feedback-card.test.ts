@@ -189,6 +189,14 @@ test("result formatting prints only known statuses and enums", () => {
   assert.equal(formatResult({ status: "cat /etc/shadow" } as unknown as TraceResult), "—");
 });
 
+test("a signal the agent answered says so, so a manual report keeps it", () => {
+  assert.equal(
+    formatEvidence(hostileFriction({ evidence: { count: 2 }, resolved: true })),
+    "2 observed, answered by the agent",
+  );
+  assert.equal(formatEvidence(hostileFriction({ evidence: { count: 2 } })), "2 observed");
+});
+
 test("evidence formatting reads as one phrase per countable fact", () => {
   assert.equal(
     formatEvidence(hostileFriction({ evidence: { count: 2, screenChanged: false } })),
@@ -216,7 +224,7 @@ test("a title and a one-line summary name the signals, not the commands", () => 
   assert.equal(signalSummary([hostileFriction()]), "1 signal detected (polling anti-pattern). Build a zero-payload structural trace for you to review?");
   assert.equal(
     signalSummary([hostileFriction(), hostileFriction({ id: "f2", kind: "bash-fallback" })]),
-    "2 signals detected (fallback to bash, polling anti-pattern). Build a zero-payload structural trace for you to review?",
+    "2 signals detected (bash after a shell failure or cancel, polling anti-pattern). Build a zero-payload structural trace for you to review?",
   );
 });
 

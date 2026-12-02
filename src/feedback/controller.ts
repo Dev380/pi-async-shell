@@ -10,6 +10,8 @@
  *
  * - **Deferred.** Nothing is asked during a turn. `onSettled` is the only entry
  *   point that can prompt, and it is the last event of an agent run.
+ * - **Silent when the agent already fixed it.** A signal the agent answered with
+ *   a successful retry stays for a manual report and opens no dialog.
  * - **Interactive only.** `ctx.hasUI === false` means a headless run: the signal
  *   goes to a bounded local spool and the turn ends. No dialog, no block.
  * - **Principal-gated.** A proactive prompt asks once, records its own cooldown
@@ -184,14 +186,17 @@ export class FeedbackController {
       return;
     }
 
+    // A failure the agent retried successfully is history, not an interruption.
+    // It stays pending, so a manual report still carries it.
+    const promptable = pending.filter((event) => event.resolved !== true);
     const preferences = this.loadPreferences();
     if (!preferences) {
       await this.askOptIn();
       return;
     }
-    if (preferences.mode !== "prompt" || pending.length === 0) return;
+    if (preferences.mode !== "prompt" || promptable.length === 0) return;
     if (!promptAllowed(preferences, this.sessionId, this.now(), this.cooldownMs)) return;
-    await this.promptForFeedback(pending);
+    await this.promptForFeedback(promptable);
   }
 
   /** `/async-shell-feedback`: on demand, in any mode, for anyone who noticed. */
@@ -270,7 +275,7 @@ export class FeedbackController {
     const mode = modeForChoice(choice);
     this.setMode(mode);
     if (mode !== "prompt") return;
-    const pending = this.frictionObserver.takePending();
+    const pending = this.frictionObserver.takePending().filter((event) => event.resolved !== true);
     if (pending.length === 0) return;
     await this.promptForFeedback(pending);
   }
@@ -422,7 +427,7 @@ export class FeedbackController {
       "preference file: " + this.preferencesPath,
       "signals in this session: " +
         this.frictionObserver.signals().length +
-        (pending.length > 0 ? " (" + pending.length + " not resolved yet)" : ""),
+        (pending.length > 0 ? " (" + pending.length + " not asked about yet)" : ""),
       "signals saved by earlier sessions: " + spooled.reduce((total, entry) => total + entry.signals.length, 0),
       "capture: " +
         (preferences?.mode === "off"

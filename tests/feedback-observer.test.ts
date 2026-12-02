@@ -182,6 +182,56 @@ test("one tool failing twice in one turn stays one signal, and another tool adds
 
 // --------------------------------------------------------------- bash fallback
 
+test("a successful retry of the failed tool is a recovery, not a fallback", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await", "await-1");
+  status(h, "sh_1", true);
+  // The agent found the real handle and the same tool then succeeded.
+  h.call("shell_await", "await-2", { ids: "sh_1", waitMs: 50_000 });
+  h.result("shell_await", "await-2", {
+    input: { ids: "sh_1" },
+    structuredContent: { settled: true, outcomes: [{ id: "sh_1", status: "completed" }], stillRunning: [] },
+  });
+  h.advance(28_500);
+  h.call("bash", "bash-1", { command: "grep -n something README.md" });
+  const pending = h.observer.takePending();
+  assert.equal(pending.find((event) => event.kind === "bash-fallback"), undefined, "the failure was already answered");
+  assert.equal(pending[0]?.resolved, true, "and the signal says the agent answered it");
+});
+
+test("a second failure of the same tool reopens the signal a retry resolved", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await", "fail-1");
+  h.call("shell_await", "ok-1", { ids: "sh_1" });
+  h.result("shell_await", "ok-1", { input: { ids: "sh_1" }, structuredContent: { settled: true } });
+  assert.equal(h.observer.takePending()[0]?.resolved, true);
+  fail(h, "shell_await", "fail-2");
+  assert.equal(h.observer.takePending()[0]?.resolved, false, "one open failure keeps the signal open");
+  assert.equal(h.observer.takePending().length, 1, "and it is still one signal for this turn");
+});
+
+test("a different tool succeeding does not clear the failure marker", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_read", "read-fail");
+  status(h, "sh_1", true);
+  h.call("bash", "bash-1", { command: "pnpm test" });
+  const fallback = h.observer.takePending().find((event) => event.kind === "bash-fallback");
+  assert.ok(fallback, "shell_read was never retried, so the synchronous call is still the evidence");
+});
+
+test("a failure marker does not survive the turn that produced it", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await");
+  h.observer.beginTurn();
+  h.call("bash", "bash-1", { command: "pnpm test" });
+  const fallbacks = h.observer.takePending().filter((event) => event.kind === "bash-fallback");
+  assert.deepEqual(fallbacks, [], "the next turn's bash call answers a new decision");
+});
+
 test("bash after a shell failure is a fallback, with the gap it took", () => {
   const h = harness();
   h.observer.beginTurn();
