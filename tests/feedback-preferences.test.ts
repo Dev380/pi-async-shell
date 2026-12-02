@@ -8,6 +8,7 @@ import {
   describeMode,
   loadPreferences,
   loadSpool,
+  mergeIncidents,
   parsePreferences,
   PROMPT_COOLDOWN_MS,
   promptAllowed,
@@ -26,6 +27,26 @@ import { tempCwd } from "./helpers.ts";
  */
 
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5);
+
+/** A trace row with only what a merge reads. */
+function row(index: number) {
+  return { index, tool: "shell_read", durationMs: 1, shape: {}, result: {} };
+}
+
+/** A signal whose anchors are trace row indices. */
+function signal(id: string, trace: number[] | undefined) {
+  return {
+    id,
+    kind: "hard-failure" as const,
+    turn: 1,
+    tool: "shell_read",
+    summary: "shell_read returned an internal error",
+    evidence: {},
+    at: NOW,
+    prompted: true,
+    trace,
+  };
+}
 
 function preferences(overrides: Partial<FeedbackPreferences> = {}): FeedbackPreferences {
   return { version: 1, mode: "prompt", ...overrides };
@@ -176,6 +197,62 @@ test("a preference file that cannot be written raises where the caller can repor
   // The parent is a file, so the temporary write fails; the policy turns this
   // into a warning instead of letting it escape a lifecycle hook.
   assert.throws(() => savePreferences(join(path, "preferences.json"), preferences()));
+});
+
+test("merging incidents numbers rows once and moves each signal's anchors with its own rows", () => {
+  const merged = mergeIncidents([
+    { recordedAt: 1, signals: [signal("f1", [2])], trace: [row(1), row(2), row(3)] },
+    { recordedAt: 2, signals: [signal("f2", [1])], trace: [row(1), row(2)] },
+  ]);
+  assert.deepEqual(merged.trace.map((entry) => entry.index), [1, 2, 3, 4, 5]);
+  assert.deepEqual(merged.signals[0]?.trace, [2], "the first signal keeps its own row");
+  assert.deepEqual(merged.signals[1]?.trace, [4], "the second signal moves with its incident");
+});
+
+test("an incident whose ring already dropped its first rows still maps correctly", () => {
+  const merged = mergeIncidents([
+    { recordedAt: 1, signals: [signal("f1", [18])], trace: [row(17), row(18)] },
+    { recordedAt: 2, signals: [signal("f2", [1])], trace: [row(1)] },
+  ]);
+  assert.deepEqual(merged.trace.map((entry) => entry.index), [1, 2, 3]);
+  assert.deepEqual(merged.signals[0]?.trace, [2], "anchors are relative to the rows that survived");
+  assert.deepEqual(merged.signals[1]?.trace, [3]);
+});
+
+test("a legacy signal with no anchors points at the end of its own incident", () => {
+  const merged = mergeIncidents([
+    { recordedAt: 1, signals: [signal("f1", undefined), signal("f2", [4])], trace: [] },
+    { recordedAt: 2, signals: [signal("f3", [])], trace: [row(1)] },
+  ]);
+  assert.deepEqual(merged.signals.map((entry) => entry.trace), [[], [], [1]]);
+  assert.deepEqual(merged.trace.map((entry) => entry.index), [1]);
+});
+
+test("snapshots of one session are one incident, not one per turn", () => {
+  const merged = mergeIncidents([
+    { recordedAt: 1, session: "s1", signals: [signal("f1", [1])], trace: [row(1)] },
+    { recordedAt: 2, session: "s1", signals: [signal("f2", [2])], trace: [row(1), row(2)] },
+  ]);
+  assert.deepEqual(merged.trace.map((entry) => entry.index), [1, 2], "the shared row is counted once");
+  assert.deepEqual(merged.signals.map((entry) => entry.trace), [[1], [2]]);
+});
+
+test("two sessions stay two incidents even when both number from row 1", () => {
+  const merged = mergeIncidents([
+    { recordedAt: 1, session: "s1", signals: [signal("f1", [1])], trace: [row(1)] },
+    { recordedAt: 2, session: "s2", signals: [signal("f2", [1])], trace: [row(1)] },
+  ]);
+  assert.deepEqual(merged.trace.map((entry) => entry.index), [1, 2]);
+  assert.deepEqual(merged.signals.map((entry) => entry.trace), [[1], [2]]);
+});
+
+test("a later snapshot of a session adds rows without inventing a second run", () => {
+  const merged = mergeIncidents([
+    { recordedAt: 1, session: "s1", signals: [signal("f1", [18])], trace: [row(17), row(18)] },
+    { recordedAt: 2, session: "s1", signals: [], trace: [row(17), row(18), row(19)] },
+  ]);
+  assert.deepEqual(merged.trace.map((entry) => entry.index), [1, 2, 3]);
+  assert.deepEqual(merged.signals[0]?.trace, [2], "an anchor follows its own row, not an offset");
 });
 
 test("the saved file is valid JSON with a trailing newline", () => {

@@ -246,6 +246,28 @@ test("bash after a shell failure is a fallback, with the gap it took", () => {
   assert.equal(fallback.evidence.gapMs, 1_200);
 });
 
+test("a fallback names the bash row itself, not the row after its call", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await");
+  h.call("bash", "bash-1", { command: "pnpm test" });
+  // Another tool's result lands between the bash call and the bash result.
+  status(h, "sh_1", true);
+  h.result("bash", "bash-1", {});
+  const fallback = h.observer.takePending().find((event) => event.kind === "bash-fallback");
+  assert.deepEqual(fallback?.trace, [1, 3], "row 2 belongs to shell_status, not to the bash call");
+});
+
+test("a fallback names the failing row and the bash row", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await");
+  h.call("bash", "bash-1", { command: "pnpm test" });
+  h.result("bash", "bash-1", {});
+  const fallback = h.observer.takePending().find((event) => event.kind === "bash-fallback");
+  assert.deepEqual(fallback?.trace, [1, 2], "the signal points at its own evidence");
+});
+
 test("bash after a cancel is a fallback even though nothing failed", () => {
   const h = harness();
   h.observer.beginTurn();

@@ -37,6 +37,7 @@ import {
   describeMode,
   loadPreferences,
   loadSpool,
+  mergeIncidents,
   PROMPT_COOLDOWN_MS,
   promptAllowed,
   recordPrompt,
@@ -104,7 +105,10 @@ export class FeedbackController {
   private readonly frictionObserver: FrictionObserver;
   private ui?: FeedbackUiPort;
   private hasUI = false;
-  private sessionId = "";
+  // A spool entry names the session it came from, so one process needs an id
+  // even when the host has not reported one yet: without it, two snapshots of
+  // the same run would render as two runs.
+  private sessionId = "local-" + Math.random().toString(36).slice(2, 10);
   private askedThisSession = false;
 
   constructor(options: FeedbackControllerOptions) {
@@ -227,15 +231,24 @@ export class FeedbackController {
   async fileFeedback(): Promise<DeliveryResult | undefined> {
     const pending = this.frictionObserver.takePending();
     const spooled = loadSpool(this.spoolPath);
-    const signals = [...spooled.flatMap((entry) => entry.signals), ...pending].slice(-MAX_SIGNAL_ROWS);
-    const sessionTrace = this.frictionObserver.trace();
-    const trace = sessionTrace.length > 0 ? sessionTrace : (spooled.at(-1)?.trace ?? []);
+    // A signal and the trace it points at travel together, so a card never
+    // joins one run's signals to another run's rows.
+    const merged = mergeIncidents([
+      ...spooled,
+      {
+        recordedAt: this.now(),
+        session: this.sessionId,
+        signals: pending,
+        trace: this.frictionObserver.trace(),
+      },
+    ]);
+    const signals = merged.signals.slice(-MAX_SIGNAL_ROWS);
     const card = renderFeedbackCard({
       frictions: signals,
-      trace,
+      trace: merged.trace,
       environment: this.environment(),
       now: this.now(),
-      source: signals.length > pending.length ? "spool" : "session",
+      source: spooled.some((entry) => entry.signals.length > 0) ? "spool" : "session",
     });
     const ui = this.ui;
     if (!ui) return undefined;
@@ -357,7 +370,12 @@ export class FeedbackController {
     try {
       appendSpool(
         this.spoolPath,
-        { recordedAt: this.now(), signals: pending, trace: this.frictionObserver.trace() },
+        {
+          recordedAt: this.now(),
+          session: this.sessionId,
+          signals: pending,
+          trace: this.frictionObserver.trace(),
+        },
         this.spoolCapacity,
       );
     } catch {

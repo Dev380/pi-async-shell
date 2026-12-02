@@ -484,6 +484,64 @@ test("an unknown argument says what the command accepts", async () => {
   assert.equal(log.notifications.at(-1)?.type, "warning");
 });
 
+test("a spooled incident keeps its own rows when the live session has rows too", async () => {
+  const { controller, dir } = setup({ hasUI: false });
+  writeFileSync(
+    join(dir, "pending-feedback.json"),
+    JSON.stringify({
+      version: 1,
+      traces: [
+        {
+          recordedAt: NOW,
+          signals: [
+            {
+              id: "f1",
+              kind: "hard-failure",
+              turn: 1,
+              tool: "shell_await",
+              summary: "from an earlier run",
+              // A field this commit knows: errorKind arrives with a later one.
+              evidence: { count: 1 },
+              at: NOW,
+              prompted: true,
+              trace: [1],
+            },
+          ],
+          trace: [{ index: 1, tool: "shell_await", durationMs: 4, shape: {}, result: { isError: true } }],
+        },
+      ],
+    }),
+  );
+  idleTurn(controller);
+  hardFailure(controller);
+  await controller.runSlashCommand("file");
+  const report = readFileSync(join(dir, "last-report.md"), "utf8");
+  assert.ok(report.includes("an earlier session (local spool)"));
+  // The stored row is printed as #1 and the live row as #2, and each signal
+  // names the row inside its own incident rather than the other one's.
+  assert.ok(report.includes("| 1 | `shell_await`"), "the stored row survives the merge");
+  assert.ok(report.includes("| 2 | `shell_read`") || report.includes("| 2 | `shell_await`"));
+  assert.ok(report.includes("#1") && report.includes("#2"), "both signals keep an anchor");
+});
+
+test("two headless turns of one session print each call once", async () => {
+  const { controller, dir } = setup({ hasUI: false });
+  for (const suffix of ["-1", "-2"]) {
+    idleTurn(controller);
+    hardFailure(controller, suffix);
+    await controller.onSettled({ aborted: false });
+  }
+  await controller.runSlashCommand("file");
+  const report = readFileSync(join(dir, "last-report.md"), "utf8");
+  // Trace rows name a tool in the second cell; the signal table starts with a label.
+  const rows = report.match(/^\| \d+ \| `/gm) ?? [];
+  assert.equal(
+    rows.length,
+    controller.observer.trace().length,
+    "each spooled snapshot is a snapshot of the same run, not a second run",
+  );
+});
+
 test("a failure the agent fixed itself is recorded but never interrupts", async () => {
   const { controller, log } = setup({ confirm: false });
   savePreferences(controller.preferencesPath, { version: 1, mode: "prompt" });

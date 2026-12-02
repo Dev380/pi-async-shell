@@ -37,8 +37,21 @@ export const PROMPT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 /** How many headless traces stay on disk before the oldest is dropped. */
 export const SPOOL_CAPACITY = 20;
 
+/** Rows an unanchored legacy signal is pointed at, from the end of its incident. */
+export const LEGACY_ANCHOR_ROWS = 12;
+
 export interface SpoolEntry {
+  /** Epoch milliseconds. */
   recordedAt: number;
+  /**
+   * The session the snapshot came from.
+   *
+   * A headless run appends a snapshot of its whole trace each turn, so several
+   * entries can describe one run and share rows. Optional: a spool written
+   * before this field existed holds no proof either way, and each such entry
+   * stays its own incident.
+   */
+  session?: string;
   signals: FrictionEvent[];
   trace: TraceEntry[];
 }
@@ -151,15 +164,112 @@ export function loadSpool(path: string): SpoolEntry[] {
     if (!Array.isArray(entry.signals) || !Array.isArray(entry.trace)) continue;
     const recordedAt =
       typeof entry.recordedAt === "number" && Number.isFinite(entry.recordedAt) ? entry.recordedAt : 0;
+    const session = sessionOf(entry.session);
     // SAFETY: the two arrays are re-validated field by field where they are
     // read; the card renderer accepts no value it does not recognise.
     entries.push({
       recordedAt,
+      session,
       signals: entry.signals as FrictionEvent[],
       trace: entry.trace as TraceEntry[],
     });
   }
   return entries;
+}
+
+/**
+ * Combine stored and live incidents into the material one card prints.
+ *
+ * Every incident numbers its trace rows from its own session, so combining the
+ * signals of several entries with one entry's trace produced anchors that named
+ * rows belonging to a different run. Entries of one session are grouped first,
+ * their rows united by `TraceEntry.index` — a headless run appends a snapshot of
+ * its whole trace each turn, so the later ones repeat rows the earlier ones had.
+ *
+ * Rows are then numbered once across the card, and each signal's anchors are
+ * remapped through the row it actually names rather than through an offset: a
+ * ring that dropped the first rows would otherwise shift a signal onto another
+ * call's evidence. A signal from a version that carried no anchors is pointed at
+ * the end of its own incident, which is what such a report printed.
+ */
+export function mergeIncidents(incidents: readonly SpoolEntry[]): {
+  signals: FrictionEvent[];
+  trace: TraceEntry[];
+} {
+  const signals: FrictionEvent[] = [];
+  const trace: TraceEntry[] = [];
+  for (const group of groupIncidents(incidents)) {
+    const base = trace.length;
+    const positionOf = new Map<number, number>();
+    for (const row of group.trace) {
+      positionOf.set(row.index, trace.length + 1);
+      trace.push({ ...row, index: trace.length + 1 });
+    }
+    const tail = group.trace
+      .slice(-LEGACY_ANCHOR_ROWS)
+      .map((row) => positionOf.get(row.index))
+      .filter((value): value is number => value !== undefined);
+    for (const signal of group.signals) {
+      const anchors = Array.isArray(signal.trace) ? signal.trace : [];
+      const remapped =
+        anchors.length === 0
+          ? tail
+          : anchors
+              .filter((value) => typeof value === "number" && Number.isFinite(value))
+              .map((value) => positionOf.get(value))
+              .filter((value): value is number => value !== undefined && value > base);
+      signals.push({ ...signal, trace: [...new Set(remapped)].sort((left, right) => left - right) });
+    }
+  }
+  return { signals, trace };
+}
+
+/** A session id from an untrusted value, or undefined. */
+function sessionOf(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/**
+ * Group the entries that describe one session, oldest first.
+ *
+ * An entry without a session id is its own incident: a spool written before the
+ * id existed cannot be shown to be a snapshot of another entry.
+ */
+function groupIncidents(incidents: readonly SpoolEntry[]): SpoolEntry[] {
+  const groups: SpoolEntry[] = [];
+  const bySession = new Map<string, SpoolEntry>();
+  for (const incident of incidents) {
+    const session = sessionOf(incident.session);
+    const existing = session === undefined ? undefined : bySession.get(session);
+    if (!existing) {
+      const copy: SpoolEntry = {
+        recordedAt: incident.recordedAt,
+        signals: [...incident.signals],
+        trace: [...incident.trace],
+      };
+      if (session !== undefined) {
+        copy.session = session;
+        bySession.set(session, copy);
+      }
+      groups.push(copy);
+      continue;
+    }
+    const seenRows = new Set(existing.trace.map((row) => row.index));
+    for (const row of incident.trace) {
+      if (seenRows.has(row.index)) continue;
+      seenRows.add(row.index);
+      existing.trace.push(row);
+    }
+    existing.trace.sort((left, right) => left.index - right.index);
+    existing.recordedAt = incident.recordedAt;
+    const seenSignals = new Set(existing.signals.map((signal) => signal.id));
+    for (const signal of incident.signals) {
+      if (seenSignals.has(signal.id)) continue;
+      seenSignals.add(signal.id);
+      existing.signals.push(signal);
+    }
+  }
+  return groups;
 }
 
 /** Append one trace, keeping the newest `capacity` entries. */

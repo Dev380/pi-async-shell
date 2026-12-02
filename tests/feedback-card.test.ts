@@ -2,15 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   feedbackIssueUrl,
+  formatAnchors,
   formatEvidence,
   formatResult,
   formatShape,
   frictionTitle,
+  MAX_OTHER_RUN,
+  MAX_SIGNAL_ROWS,
+  MAX_TRACE_ROWS,
   MAX_URL_LENGTH,
   renderFeedbackCard,
   REPORT_MARKER,
+  selectTrace,
   signalLabels,
   signalSummary,
+  TRACE_TAIL_ROWS,
 } from "../src/feedback/card.ts";
 import type {
   FeedbackEnvironment,
@@ -228,17 +234,97 @@ test("a title and a one-line summary name the signals, not the commands", () => 
   );
 });
 
-test("card row caps keep the first signals and the newest trace entries", () => {
+test("the newest signals are printed, and an unanchored trace keeps its tail", () => {
   const frictions = Array.from({ length: 20 }, (_, index) => hostileFriction({ id: "f" + index, turn: index + 1 }));
   const trace = Array.from({ length: 50 }, (_, index) => hostileTrace({ index: index + 1 }));
   const card = renderFeedbackCard({ frictions, trace, environment, now: NOW });
   const signals = card.split("## Friction signals")[1]?.split("## Structural trace")[0] ?? "";
+  assert.equal((signals.match(/^\| \d+ \|/gm) ?? []).length, MAX_SIGNAL_ROWS);
   const structural = card.split("## Structural trace")[1]?.split("## Intent")[0] ?? "";
-  assert.equal((signals.match(/^\| \d+ \|/gm) ?? []).length, 16);
-  const rows = structural.match(/^\| \d+ \|/gm) ?? [];
-  assert.equal(rows.length, 40);
-  assert.ok(rows[0]?.startsWith("| 11 |"), "the old trace rows are the ones dropped");
-  assert.ok(rows.at(-1)?.startsWith("| 50 |"));
+  assert.ok(structural.includes("| 50 |"), "the end of the run is still printed");
+  assert.ok(structural.includes("calls omitted"), "a folded run says how many it hid");
+});
+
+test("a signal's rows survive a tail long enough to push them out", () => {
+  const trace = Array.from({ length: 200 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" }));
+  trace[1] = hostileTrace({ index: 2, tool: "shell_await", result: { isError: true } });
+  trace[4] = hostileTrace({ index: 5, tool: "shell_await", result: { settled: true } });
+  const card = renderFeedbackCard({
+    frictions: [hostileFriction({ kind: "hard-failure", tool: "shell_await", trace: [2, 5] })],
+    trace,
+    environment,
+    now: NOW,
+  });
+  const structural = card.split("## Structural trace")[1]?.split("## Intent")[0] ?? "";
+  assert.ok(structural.includes("| 2 | `shell_await`"), "the failing call is printed");
+  assert.ok(structural.includes("error"), "and its error is visible");
+  assert.ok(structural.includes("| 200 |"), "the end of the run is still printed");
+  assert.ok(/calls omitted/.test(structural), "the skipped rows are counted");
+  assert.ok(card.includes("#2, #5"), "the signal names the rows it came from");
+});
+
+test("selectTrace keeps a window around each anchor and counts the gaps", () => {
+  const trace = Array.from({ length: 100 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" }));
+  const items = selectTrace(trace, [hostileFriction({ trace: [10] })]);
+  const rows = items.filter((item) => item.kind === "row");
+  const gaps = items.filter((item) => item.kind === "gap");
+  assert.ok(rows.some((item) => item.kind === "row" && item.entry.index === 10));
+  assert.equal(rows.length + gaps.reduce((total, item) => total + (item.kind === "gap" ? item.count : 0), 0), 100);
+  assert.ok(rows.length <= MAX_TRACE_ROWS + TRACE_TAIL_ROWS);
+  assert.deepEqual(selectTrace([], [hostileFriction({ trace: [1] })]), []);
+});
+
+test("a gap counts the calls between two printed rows, not the array steps", () => {
+  const trace = [
+    ...Array.from({ length: 10 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" })),
+    ...Array.from({ length: 30 }, (_, index) => hostileTrace({ index: 200 + index, tool: "bash" })),
+  ];
+  const items = selectTrace(trace, [hostileFriction({ trace: [1] })]);
+  const printed = items.filter((item) => item.kind === "row").length;
+  const omitted = items.reduce((sum, item) => sum + (item.kind === "gap" ? item.count : 0), 0);
+  assert.equal(printed + omitted, 229, "every call from the first row to the last is printed or counted");
+});
+
+test("many signals still fit the printed budget and keep the end of the run", () => {
+  const trace = Array.from({ length: 200 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" }));
+  const frictions = [20, 60, 110, 160].map((index, position) =>
+    hostileFriction({ id: "f" + position, trace: [index] }),
+  );
+  const items = selectTrace(trace, frictions);
+  assert.ok(items.length <= MAX_TRACE_ROWS, "printed lines stay inside the budget, gap rows included");
+  const rows = items.filter((item) => item.kind === "row");
+  assert.ok(
+    rows.some((item) => item.kind === "row" && item.entry.index === 200),
+    "the end of the run is printed even when the anchors alone do not fit",
+  );
+  const total = items.reduce((sum, item) => sum + (item.kind === "gap" ? item.count : 1), 0);
+  assert.equal(total, 200, "every call is printed or counted");
+});
+
+test("selectTrace falls back to the tail when a signal names no row", () => {
+  const trace = Array.from({ length: 60 }, (_, index) => hostileTrace({ index: index + 1, tool: "bash" }));
+  const items = selectTrace(trace, [hostileFriction()]);
+  const rows = items.filter((item) => item.kind === "row");
+  assert.equal(rows.length, MAX_TRACE_ROWS);
+  assert.equal(rows[0]?.kind === "row" ? rows[0].entry.index : 0, 21);
+});
+
+test("a long run of tools the allowlist cannot name is folded to three rows", () => {
+  const trace = Array.from({ length: 20 }, (_, index) => hostileTrace({ index: index + 1 }));
+  const items = selectTrace(trace, []);
+  const rows = items.filter((item) => item.kind === "row");
+  assert.equal(rows.length, MAX_OTHER_RUN);
+  assert.equal(rows.at(-1)?.kind === "row" ? rows.at(-1)?.entry.index : 0, 20);
+  const gaps = items.filter((item) => item.kind === "gap");
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0]?.kind === "gap" ? gaps[0].count : 0, 17);
+});
+
+test("a signal that names no row prints a dash, and one that names rows prints them", () => {
+  assert.equal(formatAnchors(undefined), "—");
+  assert.equal(formatAnchors([]), "—");
+  assert.equal(formatAnchors([7, 9]), "#7, #9");
+  assert.equal(formatAnchors([Number.NaN, -1]), "—");
 });
 
 test("an issue URL is pre-filled, labelled, and encoded", () => {

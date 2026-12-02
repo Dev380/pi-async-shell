@@ -201,6 +201,14 @@ export interface FrictionEvent {
    * the prompt fatigue ADR 0010 warns about.
    */
   resolved?: boolean;
+  /**
+   * The `TraceEntry.index` values this signal points at, oldest first.
+   *
+   * Without these the card could only print the tail of the run, and a report
+   * whose failure happened before the tail showed a signal and no evidence for
+   * it. Optional because a spool written by an earlier version has none.
+   */
+  trace?: number[];
 }
 
 /** Everything a card says about the machine it came from. */

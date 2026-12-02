@@ -55,6 +55,10 @@ export const FALLBACK_WINDOW_MS = 60_000;
 export const TRACE_CAPACITY = 128;
 /** Unprompted signals kept in memory. */
 export const FRICTION_CAPACITY = 16;
+/** Rows kept for the signals that name them, after the ring drops them. */
+export const PINNED_CAPACITY = 32;
+/** `bash` calls that may be waiting on a result at once. */
+export const PENDING_ANCHOR_CAPACITY = 8;
 
 const HANDLE_CAPACITY = 32;
 const IN_FLIGHT_CAPACITY = 64;
@@ -129,6 +133,10 @@ interface HandleState {
   polls: number;
   /** The turn a polling signal was last recorded for, so one poll episode makes one signal. */
   pollTurn: number;
+  /** The trace row the current inspection streak started at, for the card's window. */
+  firstPollTrace?: number;
+  /** The trace row of the latest send, so a blindness signal can name its last keystroke. */
+  lastSendTrace?: number;
   /** `shell_send` calls that returned a screen. */
   sends: number;
   /** The last screen's digest. Never the screen. */
@@ -143,6 +151,8 @@ interface FallbackMarker {
   turn: number;
   after: "failure" | "cancelled";
   tool: string;
+  /** The trace row of the failure or cancel that opened the window. */
+  traceIndex: number;
   /** The signal this marker came from, so a recovery can mark it resolved. */
   eventId?: string;
 }
@@ -162,6 +172,10 @@ export class FrictionObserver {
   private readonly inFlight = new Map<string, InFlight>();
   private readonly recorded = new Set<string>();
   private fallback?: FallbackMarker;
+  /** Each `bash` call a fallback signal waits on, so its own row can be named. */
+  private readonly pendingFallbackAnchors = new Map<string, string>();
+  /** Rows a signal named, kept after the ring drops them, so its card can print them. */
+  private readonly pinned = new Map<number, TraceEntry>();
   private turnValue = 0;
   private sequence = 0;
   private traceSequence = 0;
@@ -198,7 +212,7 @@ export class FrictionObserver {
     const at = this.now();
     this.remember(call.toolCallId, { tool: call.tool, at });
     if (call.tool === "bash") {
-      this.consumeFallback(at);
+      this.consumeFallback(at, call.toolCallId);
       return;
     }
     if (!isShellTool(call.tool)) return;
@@ -216,14 +230,20 @@ export class FrictionObserver {
     const durationMs = started ? Math.max(0, at - started.at) : 0;
     const data = asRecord(result.structuredContent);
     if (isShellTool(result.tool)) this.usedShell = true;
+    const index = ++this.traceSequence;
 
     this.events.push({
-      index: ++this.traceSequence,
+      index,
       tool: result.tool,
       durationMs,
       shape: shapeOf(result.tool, result.input),
       result: resultOf(result.tool, result.isError, data),
     });
+
+    // This is the row a fallback answers. `bash` is not a shell tool, so the
+    // resolution runs before the return below, and a result that lands between
+    // the call and this one cannot lend the signal the wrong row.
+    this.anchorFallback(result.toolCallId, index);
 
     if (!isShellTool(result.tool)) return;
 
@@ -239,12 +259,14 @@ export class FrictionObserver {
         result.tool,
         {},
         `${result.tool} returned an extension-level error`,
+        [index],
       );
       this.fallback = {
         at,
         turn: this.turnValue,
         after: "failure",
         tool: result.tool,
+        traceIndex: index,
         eventId: this.failureEventId(result.tool),
       };
       return;
@@ -261,16 +283,16 @@ export class FrictionObserver {
         break;
       case "shell_status":
         this.learnBindings(data);
-        this.observePoll("shell_status", result.input, data);
+        this.observePoll("shell_status", result.input, data, index);
         break;
       case "shell_read":
-        this.observePoll("shell_read", result.input, data);
+        this.observePoll("shell_read", result.input, data, index);
         break;
       case "shell_send":
-        this.observeSend(result.input, data);
+        this.observeSend(result.input, data, index);
         break;
       case "shell_cancel":
-        this.observeCancel(result.input, at);
+        this.observeCancel(result.input, at, index);
         break;
       default:
         break;
@@ -308,9 +330,14 @@ export class FrictionObserver {
     return this.frictions.slice();
   }
 
-  /** The structural trace, oldest first. */
+  /** The structural trace, oldest first, including rows a signal still names. */
   trace(): TraceEntry[] {
-    return this.events.toArray();
+    const live = this.events.toArray();
+    if (this.pinned.size === 0) return live;
+    const seen = new Set(live.map((row) => row.index));
+    const merged = [...live];
+    for (const [index, row] of this.pinned) if (!seen.has(index)) merged.push(row);
+    return merged.sort((left, right) => left.index - right.index);
   }
 
   /** A new session starts from nothing. In-memory state never outlives it. */
@@ -320,6 +347,8 @@ export class FrictionObserver {
     this.handles.clear();
     this.inFlight.clear();
     this.recorded.clear();
+    this.pinned.clear();
+    this.pendingFallbackAnchors.clear();
     this.fallback = undefined;
     this.turnValue = 0;
     this.sequence = 0;
@@ -339,6 +368,7 @@ export class FrictionObserver {
     tool: "shell_status" | "shell_read",
     input: Record<string, unknown>,
     data: Record<string, unknown> | undefined,
+    index: number,
   ): void {
     const id = typeof input.id === "string" ? input.id : "";
     const key = id === "" ? "*" : id;
@@ -353,32 +383,42 @@ export class FrictionObserver {
     const live = tool === "shell_read" ? isLive(data?.status) : hasLiveHandle(data);
     if (!live) {
       state.polls = 0;
+      state.firstPollTrace = undefined;
       return;
     }
     state.polls += 1;
+    if (state.polls === 1) state.firstPollTrace = index;
     if (state.polls < POLL_THRESHOLD || state.pollTurn === this.turnValue) return;
     state.pollTurn = this.turnValue;
     const count = state.polls;
     // The episode is reported once and the count starts over, so a deliberate
     // inspection in the next turn is not a continuation of this one.
+    const first = state.firstPollTrace;
     state.polls = 0;
+    state.firstPollTrace = undefined;
     this.recordFriction(
       "polling",
       tool,
       key,
       { count },
       `${count} live inspections of one handle without shell_await or shell_send`,
+      first === undefined ? [index] : [first, index],
     );
   }
 
   /** Digest the screen; the text itself is never stored. */
-  private observeSend(input: Record<string, unknown>, data: Record<string, unknown> | undefined): void {
+  private observeSend(
+    input: Record<string, unknown>,
+    data: Record<string, unknown> | undefined,
+    index: number,
+  ): void {
     const id = typeof input.id === "string" ? input.id : "";
     const screen = data?.screen;
     if (id === "" || typeof screen !== "string") return;
     const state = this.handleState(id);
     const digest = fnv1a(screen);
     state.sends += 1;
+    state.lastSendTrace = index;
     // Only a pty returns a rendered screen, so this is also how the binding is learned.
     state.binding = "pty";
     if (state.digest === digest) state.unchanged += 1;
@@ -390,7 +430,7 @@ export class FrictionObserver {
    * A cancel closes the PTY story: repeated sends that never changed the screen
    * are the agent typing into a terminal that stopped answering.
    */
-  private observeCancel(input: Record<string, unknown>, at: number): void {
+  private observeCancel(input: Record<string, unknown>, at: number, index: number): void {
     for (const id of namedHandles(input)) {
       const state = this.handles.get(id);
       if (!state) continue;
@@ -398,26 +438,36 @@ export class FrictionObserver {
         // Only the latest unchanged run is evidence. Earlier sends may have
         // advanced the screen, and a cancelled episode must not seed the next.
         const count = state.unchanged + 1;
+        const last = state.lastSendTrace;
         this.recordFriction(
           "pty-blindness",
           "shell_cancel",
           id,
           { count, screenChanged: false },
           `${count} shell_send calls left the ptyView unchanged, then shell_cancel`,
+          last === undefined ? [index] : [last, index],
         );
       }
       state.sends = 0;
       state.unchanged = 0;
       state.digest = undefined;
       state.polls = 0;
+      state.firstPollTrace = undefined;
+      state.lastSendTrace = undefined;
     }
     // Cancelling async work is the moment the agent gives up on it. A
     // synchronous re-run inside the window is the fallback this rule watches.
-    this.fallback = { at, turn: this.turnValue, after: "cancelled", tool: "shell_cancel" };
+    this.fallback = {
+      at,
+      turn: this.turnValue,
+      after: "cancelled",
+      tool: "shell_cancel",
+      traceIndex: index,
+    };
   }
 
   /** Consume the marker a `bash` call may be answering. */
-  private consumeFallback(at: number): void {
+  private consumeFallback(at: number, callId: string): void {
     const marker = this.fallback;
     if (!marker) return;
     // A marker belongs to the run that produced it. The next turn's bash call
@@ -429,13 +479,41 @@ export class FrictionObserver {
     this.fallback = undefined;
     const gapMs = at - marker.at;
     if (gapMs < 0 || gapMs > FALLBACK_WINDOW_MS) return;
-    this.recordFriction(
+    const eventId = this.recordFriction(
       "bash-fallback",
       "bash",
       marker.tool,
       { after: marker.after, gapMs },
       `${marker.tool}${marker.after === "failure" ? " failed" : " was cancelled"}, then bash ran instead`,
+      // The bash row is pushed by its own result, which has not arrived yet, so
+      // only the marker's row is known here. `anchorFallback` adds the other.
+      [marker.traceIndex],
     );
+    if (eventId === undefined) return;
+    this.pendingFallbackAnchors.set(callId, eventId);
+    // A call whose result never arrives must not grow this map for a whole session.
+    while (this.pendingFallbackAnchors.size > PENDING_ANCHOR_CAPACITY) {
+      const oldest = this.pendingFallbackAnchors.keys().next().value;
+      if (oldest === undefined) break;
+      this.pendingFallbackAnchors.delete(oldest);
+    }
+  }
+
+  /**
+   * Add the `bash` row to the signal its call opened.
+   *
+   * The caller's row is only known when its result arrives, and another result
+   * may arrive first. Naming the row from the call would point a signal at
+   * another tool's evidence.
+   */
+  private anchorFallback(callId: string, index: number): void {
+    const eventId = this.pendingFallbackAnchors.get(callId);
+    if (eventId === undefined) return;
+    this.pendingFallbackAnchors.delete(callId);
+    const event = this.frictions.find((candidate) => candidate.id === eventId);
+    if (!event) return;
+    event.trace = [...new Set([...(event.trace ?? []), index])].sort((left, right) => left - right);
+    this.pinRows([index]);
   }
 
   /**
@@ -445,14 +523,23 @@ export class FrictionObserver {
    * the agent abandoning work, which a later success elsewhere does not undo.
    */
   private clearRecovered(tool: string): void {
+    // Resolution is keyed on the tool, not on the marker: two tools can fail in
+    // one turn and a marker remembers only the last of them, so a recovery that
+    // answered the other one would leave its signal open and promptable.
+    const event = this.frictions.find(
+      (candidate) =>
+        candidate.kind === "hard-failure" &&
+        candidate.tool === tool &&
+        candidate.turn === this.turnValue &&
+        candidate.resolved !== true,
+    );
+    if (event) event.resolved = true;
     const marker = this.fallback;
     if (!marker) return;
     if (marker.after !== "failure") return;
     if (marker.turn !== this.turnValue) return;
     if (marker.tool !== tool) return;
     this.fallback = undefined;
-    const event = this.frictions.find((candidate) => candidate.id === marker.eventId);
-    if (event) event.resolved = true;
   }
 
   /** The signal this turn recorded for a tool, which is one per tool and turn. */
@@ -474,21 +561,49 @@ export class FrictionObserver {
     if (event) event.resolved = false;
   }
 
+  /**
+   * Keep the rows a signal points at.
+   *
+   * The ring holds 128 rows and a run a card explains can be longer: a failure
+   * at row 2 of a 400-row run would be named by the signal table and already
+   * evicted from the trace, which is the defect ADR 0011 exists to fix. Pinning
+   * copies an anchored row into a bounded side buffer, so the evidence outlives
+   * the ring without unbounding the card.
+   */
+  private pinRows(indices: readonly number[]): void {
+    if (indices.length === 0) return;
+    const rows = new Map<number, TraceEntry>();
+    for (const row of this.events.toArray()) rows.set(row.index, row);
+    for (const index of indices) {
+      const row = rows.get(index) ?? this.pinned.get(index);
+      if (row) this.pinned.set(index, row);
+    }
+    while (this.pinned.size > PINNED_CAPACITY) {
+      const oldest = this.pinned.keys().next().value;
+      if (oldest === undefined) break;
+      this.pinned.delete(oldest);
+    }
+  }
+
   private recordFriction(
     kind: FrictionKind,
     tool: string,
     subject: string,
     evidence: FrictionEvidence,
     summary: string,
-  ): void {
+    anchors: readonly number[],
+  ): string | undefined {
     // One episode makes one signal per turn: three more polls in the same turn
     // describe the episode that was already counted.
     const key = `${kind}:${subject}:${this.turnValue}`;
-    if (this.recorded.has(key)) return;
+    if (this.recorded.has(key)) return undefined;
     this.recorded.add(key);
     if (this.recorded.size > DEDUPE_CAPACITY) this.recorded.clear();
+    const id = `f${++this.sequence}`;
+    const trace = [...new Set(anchors)].filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+    this.pinRows(trace);
     this.frictions.push({
-      id: `f${++this.sequence}`,
+      id,
       kind,
       turn: this.turnValue,
       tool,
@@ -496,8 +611,10 @@ export class FrictionObserver {
       evidence,
       at: this.now(),
       prompted: false,
+      trace,
     });
     if (this.frictions.length > FRICTION_CAPACITY) this.frictions.shift();
+    return id;
   }
 
   /** Learn a handle's binding from any result that carries one. Nothing else is kept. */
@@ -522,7 +639,9 @@ export class FrictionObserver {
 
   private resetPolls(id: string): void {
     const state = this.handles.get(id);
-    if (state) state.polls = 0;
+    if (!state) return;
+    state.polls = 0;
+    state.firstPollTrace = undefined;
   }
 
   /** A bounded per-handle record. The oldest handle is forgotten first. */

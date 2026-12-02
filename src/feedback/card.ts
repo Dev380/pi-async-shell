@@ -42,6 +42,13 @@ export const REPORT_MARKER = "<!-- pi-async-shell friction report -->";
 /** Rows a card prints. The observer keeps more than a card shows. */
 export const MAX_SIGNAL_ROWS = 16;
 export const MAX_TRACE_ROWS = 40;
+/** Trace rows printed before a signal's first row, and after its last one. */
+export const TRACE_INCIDENT_BEFORE = 3;
+export const TRACE_INCIDENT_AFTER = 8;
+/** Rows kept from the end of the run, so the report still says how it ended. */
+export const TRACE_TAIL_ROWS = 12;
+/** Consecutive rows of tools the allowlist cannot name, before they are folded. */
+export const MAX_OTHER_RUN = 3;
 
 /** A GitHub issue URL is a GET; keep it inside what a browser and a proxy accept. */
 export const MAX_URL_LENGTH = 7_000;
@@ -60,6 +67,142 @@ export interface IssueUrlOptions {
   repository?: string;
   label?: string;
   title?: string;
+}
+
+/** One printed trace line: a call, or a count of calls the card left out. */
+export type TraceItem = { kind: "row"; entry: TraceEntry } | { kind: "gap"; count: number };
+
+/**
+ * Choose the trace rows a card prints.
+ *
+ * The old rule was "the last 40 rows", which lost the evidence for its own
+ * signals: the failure sat at row 2 and the card started at row 361. The rule
+ * now keeps each signal's surroundings, the end of the run, and a count where
+ * it skipped. Runs of tools the allowlist cannot name are folded, because
+ * `other` rows carry a duration and nothing else.
+ *
+ * Anchors are `TraceEntry.index` values. A spool from an earlier version has
+ * none, and that falls back to the tail.
+ */
+export function selectTrace(
+  trace: readonly TraceEntry[],
+  frictions: readonly FrictionEvent[],
+): TraceItem[] {
+  if (trace.length === 0) return [];
+  const positionOf = new Map<number, number>();
+  trace.forEach((entry, position) => positionOf.set(entry.index, position));
+  const anchors: number[] = [];
+  for (const friction of frictions) {
+    if (!Array.isArray(friction.trace)) continue;
+    for (const index of friction.trace) {
+      const position = positionOf.get(index);
+      if (position !== undefined) anchors.push(position);
+    }
+  }
+  return foldOther(trace, selectPositions(trace, anchors));
+}
+
+/**
+ * Positions to print: each anchor's window plus the end of the run.
+ *
+ * The budget counts printed lines, not selected rows, because a skipped span
+ * costs a line of its own. The tail is chosen first and is the last thing
+ * dropped, so a report always says how the run ended; when many signals still
+ * overflow it, the oldest rows go first and the newest evidence stays.
+ */
+function selectPositions(trace: readonly TraceEntry[], anchors: readonly number[]): number[] {
+  const size = trace.length;
+  const tailStart = Math.max(0, size - TRACE_TAIL_ROWS);
+  if (anchors.length === 0) {
+    const positions: number[] = [];
+    for (let index = Math.max(0, size - MAX_TRACE_ROWS); index < size; index += 1) positions.push(index);
+    return positions;
+  }
+  const chosen = new Set<number>();
+  for (const anchor of anchors) {
+    for (let index = Math.max(0, anchor - TRACE_INCIDENT_BEFORE); index <= Math.min(size - 1, anchor + TRACE_INCIDENT_AFTER); index += 1) {
+      chosen.add(index);
+    }
+  }
+  for (let index = tailStart; index < size; index += 1) chosen.add(index);
+  const positions = [...chosen].sort((left, right) => left - right);
+  for (;;) {
+    if (foldOther(trace, positions).length <= MAX_TRACE_ROWS) return positions;
+    const dropAt = positions.findIndex((position) => position < tailStart);
+    if (dropAt === -1) return positions;
+    positions.splice(dropAt, 1);
+  }
+}
+
+/** Emit gaps for skipped positions, and fold long runs of unnamed tools. */
+function foldOther(trace: readonly TraceEntry[], positions: readonly number[]): TraceItem[] {
+  const items: TraceItem[] = [];
+  let cursor = 0;
+  while (cursor < positions.length) {
+    const position = positions[cursor] as number;
+    const previous = cursor === 0 ? -1 : (positions[cursor - 1] as number);
+    // The count is a difference of row indices, not of array positions: a row a
+    // signal pinned can leave a hole in the array while still being a call the
+    // reader has to be told about.
+    if (position - previous > 1) items.push({ kind: "gap", count: span(trace, previous, position) });
+    if (!isOther(trace[position])) {
+      items.push({ kind: "row", entry: trace[position] as TraceEntry });
+      cursor += 1;
+      continue;
+    }
+    let end = cursor;
+    while (
+      end + 1 < positions.length &&
+      positions[end + 1] === positions[end] + 1 &&
+      isOther(trace[positions[end + 1] as number])
+    ) {
+      end += 1;
+    }
+    const runLength = end - cursor + 1;
+    if (runLength <= MAX_OTHER_RUN) {
+      for (let index = cursor; index <= end; index += 1) {
+        items.push({ kind: "row", entry: trace[positions[index] as number] as TraceEntry });
+      }
+    } else {
+      const first = trace[positions[cursor] as number] as TraceEntry;
+      const last = trace[positions[end] as number] as TraceEntry;
+      items.push({ kind: "gap", count: last.index - first.index + 1 - MAX_OTHER_RUN });
+      for (let index = end - MAX_OTHER_RUN + 1; index <= end; index += 1) {
+        items.push({ kind: "row", entry: trace[positions[index] as number] as TraceEntry });
+      }
+    }
+    cursor = end + 1;
+  }
+  const last = positions[positions.length - 1] as number;
+  const tail = trace[trace.length - 1] as TraceEntry;
+  const printed = trace[last] as TraceEntry;
+  if (last < trace.length - 1) items.push({ kind: "gap", count: Math.max(0, tail.index - printed.index) });
+  return mergeGaps(items);
+}
+
+/** Rows between two printed positions, counted by trace index. */
+function span(trace: readonly TraceEntry[], from: number, to: number): number {
+  const before = from === -1 ? 0 : (trace[from] as TraceEntry).index;
+  return Math.max(0, (trace[to] as TraceEntry).index - before - 1);
+}
+
+/** Two adjacent omissions read as one. */
+function mergeGaps(items: readonly TraceItem[]): TraceItem[] {
+  const merged: TraceItem[] = [];
+  for (const item of items) {
+    const previous = merged[merged.length - 1];
+    if (item.kind === "gap" && previous?.kind === "gap") {
+      merged[merged.length - 1] = { kind: "gap", count: previous.count + item.count };
+      continue;
+    }
+    merged.push(item);
+  }
+  return merged;
+}
+
+/** A tool the card cannot name prints as `other`, so a run of them is noise. */
+function isOther(entry: TraceEntry | undefined): boolean {
+  return entry === undefined || !TRACE_TOOL_NAMES.includes(entry.tool);
 }
 
 /** The signals present, in declaration order, with duplicates removed. */
@@ -103,8 +246,10 @@ export function signalSummary(frictions: readonly FrictionEvent[]): string {
  * set or a bounded number. Nothing is interpolated straight from an observation.
  */
 export function renderFeedbackCard(input: FeedbackCardInput): string {
-  const frictions = input.frictions.slice(0, MAX_SIGNAL_ROWS);
-  const trace = input.trace.slice(-MAX_TRACE_ROWS);
+  // The newest signals are the ones a maintainer acts on, and an old spool can
+  // hold more incidents than a card prints.
+  const frictions = input.frictions.slice(-MAX_SIGNAL_ROWS);
+  const trace = selectTrace(input.trace, frictions);
   const labels = signalLabels(frictions);
   const source = input.source === "spool" ? "an earlier session (local spool)" : "this session";
   const lines: string[] = [];
@@ -137,8 +282,8 @@ export function renderFeedbackCard(input: FeedbackCardInput): string {
   if (frictions.length === 0) {
     lines.push("No signal was captured. The sections below describe the tool calls that ran.");
   } else {
-    lines.push("| # | Signal | Tool | Turn | Evidence |");
-    lines.push("| --- | --- | --- | --- | --- |");
+    lines.push("| # | Signal | Tool | Turn | Evidence | Trace |");
+    lines.push("| --- | --- | --- | --- | --- | --- |");
     frictions.forEach((friction, index) => {
       lines.push(
         "| " +
@@ -151,6 +296,8 @@ export function renderFeedbackCard(input: FeedbackCardInput): string {
           count(friction.turn) +
           " | " +
           formatEvidence(friction) +
+          " | " +
+          formatAnchors(friction.trace) +
           " |",
       );
     });
@@ -163,23 +310,32 @@ export function renderFeedbackCard(input: FeedbackCardInput): string {
   } else {
     lines.push("| # | Tool | Shape | Result | Duration |");
     lines.push("| --- | --- | --- | --- | --- |");
-    for (const entry of trace) {
+    for (const item of trace) {
+      if (item.kind === "gap") {
+        lines.push("| ⋯ | _" + count(item.count) + " calls omitted_ | — | — | — |");
+        continue;
+      }
       lines.push(
         "| " +
-          count(entry.index) +
+          count(item.entry.index) +
           " | `" +
-          safeTool(entry.tool) +
+          safeTool(item.entry.tool) +
           "` | " +
-          formatShape(entry.shape) +
+          formatShape(item.entry.shape) +
           " | " +
-          formatResult(entry.result) +
+          formatResult(item.entry.result) +
           " | " +
-          formatDuration(duration(entry.durationMs)) +
+          formatDuration(duration(item.entry.durationMs)) +
           " |",
       );
     }
     lines.push("");
-    lines.push("Shape flags are parameter names and enum values only. The trace is the tail of the run.");
+    lines.push(
+      "Shape flags are parameter names and enum values only. Each signal names the trace rows it came from,",
+    );
+    lines.push(
+      "and a ⋯ row counts the calls this card left out. That keeps every signal's evidence and the end of the run in one page.",
+    );
   }
   lines.push("");
   lines.push("## Intent (optional)");
@@ -271,6 +427,16 @@ export function formatEvidence(friction: FrictionEvent): string {
   // A manual report keeps what a prompt no longer interrupts for, so it says so.
   if (friction.resolved === true) parts.push("answered by the agent");
   return parts.length === 0 ? "—" : parts.join(", ");
+}
+
+/** The trace rows a signal names, or a dash when it names none. */
+export function formatAnchors(anchors: readonly number[] | undefined): string {
+  if (!Array.isArray(anchors)) return "—";
+  const printed = anchors
+    .filter((value) => typeof value === "number" && Number.isFinite(value) && value >= 0)
+    .slice(0, 4)
+    .map((value) => "#" + count(value));
+  return printed.length === 0 ? "—" : printed.join(", ");
 }
 
 /**
