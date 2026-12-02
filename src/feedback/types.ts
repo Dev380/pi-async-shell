@@ -45,6 +45,46 @@ export const FRICTION_LABELS: Readonly<Record<FrictionKind, string>> = {
   "pty-blindness": "PTY interaction blindness",
 };
 
+/**
+ * The closed set of extension failures a hard-failure signal may name.
+ *
+ * The observer classifies the tool's own error text while the result is in
+ * hand and keeps only this enum, so a report says "unknown handle" without
+ * carrying the handle, the command or the message that mentioned them.
+ */
+export type FrictionErrorKind =
+  | "unknown-handle"
+  | "not-owned"
+  | "invalid-input"
+  | "invalid-pattern"
+  | "no-registry"
+  | "read-only"
+  | "aborted"
+  | "internal";
+
+export const ERROR_KIND_VALUES: readonly string[] = [
+  "unknown-handle",
+  "not-owned",
+  "invalid-input",
+  "invalid-pattern",
+  "no-registry",
+  "read-only",
+  "aborted",
+  "internal",
+];
+
+/** The phrase a card prints for a classified failure. */
+export const ERROR_KIND_LABELS: Readonly<Record<FrictionErrorKind, string>> = {
+  "unknown-handle": "an unknown handle",
+  "not-owned": "a handle owned by another process",
+  "invalid-input": "an invalid argument",
+  "invalid-pattern": "an invalid pattern",
+  "no-registry": "no active registry",
+  "read-only": "a workspace this process does not own",
+  aborted: "an aborted call",
+  internal: "an internal error",
+};
+
 /** The tools whose calls the observer reads. Nothing else is observed. */
 export const SHELL_TOOL_NAMES = [
   "shell_start",
@@ -99,6 +139,16 @@ export interface TraceResult {
   isError?: boolean;
   /** Whether a `shell_await` observed a settle. */
   settled?: boolean;
+  /** Whether a `shell_await` expired rather than observing the condition. */
+  timedOutWaiting?: boolean;
+  /** The wait the call actually got, after the tool clamped it. */
+  waitedMs?: number;
+  /** True when the request exceeded the wait the tool grants. */
+  waitClamped?: boolean;
+  /** Handles that had settled when a `shell_await` returned. */
+  outcomeCount?: number;
+  /** Handles still live when a `shell_await` returned. */
+  stillRunningCount?: number;
 }
 
 /**
@@ -113,7 +163,9 @@ export const BINDING_VALUES: readonly string[] = ["pipe", "pty"];
 export const SCOPE_VALUES: readonly string[] = ["session", "workspace"];
 export const LADDER_VALUES: readonly string[] = ["graceful", "force"];
 export const AWAIT_MODE_VALUES: readonly string[] = ["all", "any"];
-export const READ_MODE_VALUES: readonly string[] = ["tail", "head", "offset", "grep"];
+// `all` is a bounded head read the registry accepts, so a card that dropped it
+// reported `ids=1` for a call whose mode was the interesting part.
+export const READ_MODE_VALUES: readonly string[] = ["tail", "head", "offset", "grep", "all"];
 export const STREAM_VALUES: readonly string[] = ["combined", "stdout", "stderr", "ptyView"];
 export const UNTIL_VALUES: readonly string[] = ["exit", "ready", "pattern"];
 export const STATUS_VALUES: readonly string[] = [
@@ -174,6 +226,8 @@ export interface FrictionEvidence {
   gapMs?: number;
   /** Whether the PTY screen changed across the sends. Always false when recorded. */
   screenChanged?: boolean;
+  /** Which closed-set failure this was. The message itself is never kept. */
+  errorKind?: FrictionErrorKind;
 }
 
 /** One detected signal. */

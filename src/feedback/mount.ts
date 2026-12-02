@@ -43,6 +43,22 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+/**
+ * The first text block of a result.
+ *
+ * A failed tool puts its message here. The observer classifies it into a
+ * closed-set kind and drops it, so no message reaches a trace row or a card.
+ */
+function firstText(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const record = block as Record<string, unknown>;
+    if (record.type === "text" && typeof record.text === "string") return record.text;
+  }
+  return undefined;
+}
+
 export function mountFeedback(pi: ExtensionAPI, options: FeedbackMountOptions): void {
   const create =
     options.create ??
@@ -88,6 +104,7 @@ export function mountFeedback(pi: ExtensionAPI, options: FeedbackMountOptions): 
       input: asRecord(event.input),
       isError: event.isError,
       structuredContent: event.structuredContent,
+      errorText: event.isError ? firstText(event.content) : undefined,
     });
   });
 

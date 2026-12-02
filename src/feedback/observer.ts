@@ -29,6 +29,7 @@ import type { ShellStatus } from "../core/types.ts";
 import {
   AWAIT_MODE_VALUES,
   BINDING_VALUES,
+  ERROR_KIND_LABELS,
   EXIT_SOURCE_VALUES,
   isShellTool,
   LADDER_VALUES,
@@ -37,6 +38,7 @@ import {
   STATUS_VALUES,
   STREAM_VALUES,
   UNTIL_VALUES,
+  type FrictionErrorKind,
   type FrictionEvent,
   type FrictionEvidence,
   type FrictionKind,
@@ -121,6 +123,13 @@ export interface ToolCallObservation {
 export interface ToolResultObservation extends ToolCallObservation {
   isError: boolean;
   structuredContent?: unknown;
+  /**
+   * The first text block of a failed result, read only to classify the failure.
+   *
+   * `classifyError` reduces it to a closed-set kind before this call returns,
+   * so the message never reaches a trace row, a spool file or a card.
+   */
+  errorText?: string;
 }
 
 interface InFlight {
@@ -237,7 +246,7 @@ export class FrictionObserver {
       tool: result.tool,
       durationMs,
       shape: shapeOf(result.tool, result.input),
-      result: resultOf(result.tool, result.isError, data),
+      result: resultOf(result.tool, result.isError, result.input, data),
     });
 
     // This is the row a fallback answers. `bash` is not a shell tool, so the
@@ -252,13 +261,14 @@ export class FrictionObserver {
       // that exits 1 arrives here as a successful result with status "failed".
       // A repeated failure reopens the signal this turn already recorded, so a
       // recovery that answered only the first call cannot leave it resolved.
-      this.reopenFailure(result.tool);
+      const errorKind = classifyError(result.errorText);
+      this.reopenFailure(result.tool, errorKind, index);
       this.recordFriction(
         "hard-failure",
         result.tool,
         result.tool,
-        {},
-        `${result.tool} returned an extension-level error`,
+        { errorKind },
+        `${result.tool} returned ${ERROR_KIND_LABELS[errorKind]}`,
         [index],
       );
       this.fallback = {
@@ -550,15 +560,27 @@ export class FrictionObserver {
     )?.id;
   }
 
-  /** A second failure of the same tool in one turn makes the signal unresolved again. */
-  private reopenFailure(tool: string): void {
+  /**
+   * A second failure of the same tool in one turn makes the signal unresolved
+   * again, and its evidence describes the failure that is still open: the
+   * signal is one per tool and turn, so the latest classification is the one a
+   * card can print.
+   */
+  private reopenFailure(tool: string, errorKind: FrictionErrorKind, index: number): void {
     const event = this.frictions.find(
       (candidate) =>
         candidate.kind === "hard-failure" &&
         candidate.tool === tool &&
         candidate.turn === this.turnValue,
     );
-    if (event) event.resolved = false;
+    if (!event) return;
+    event.resolved = false;
+    event.evidence = { ...event.evidence, errorKind };
+    event.summary = `${tool} returned ${ERROR_KIND_LABELS[errorKind]}`;
+    // The dedupe keeps one signal per tool and turn, so the row of the failure
+    // that is still open has to be added here or the card names the first one.
+    event.trace = [...new Set([...(event.trace ?? []), index])].sort((left, right) => left - right);
+    this.pinRows([index]);
   }
 
   /**
@@ -731,6 +753,7 @@ function shapeOf(tool: string, input: Record<string, unknown>): TraceShape {
 function resultOf(
   tool: string,
   isError: boolean,
+  input: Record<string, unknown>,
   data: Record<string, unknown> | undefined,
 ): TraceResult {
   if (isError) return { isError: true };
@@ -740,12 +763,63 @@ function resultOf(
   const exitSource = enumOf<"pipefail" | "last-command">(data?.exitSource, EXIT_SOURCE_VALUES);
   if (exitSource) result.exitSource = exitSource;
   if (data?.truncated === true) result.truncated = true;
-  // `shell_await` reports whether the wait observed a settle; that boolean is
-  // the outcome of the call, and it is not a command's exit status.
-  if (tool === "shell_await" && typeof data?.settled === "boolean") {
-    result.settled = data.settled;
+  // A wait's outcome is a fact about the call, not a command's exit status:
+  // whether it observed the condition, whether it expired, and what the tool
+  // granted when the request exceeded its ceiling. Without the last two a card
+  // showed `waitMs=55000` for a wait that never got more than 50 s.
+  if (tool === "shell_await") {
+    if (typeof data?.settled === "boolean") result.settled = data.settled;
+    if (data?.timedOutWaiting === true) result.timedOutWaiting = true;
+    const waited = numberOf(data?.waitMs, MAX_NUMBER);
+    if (waited !== undefined) {
+      result.waitedMs = waited;
+      const requested = numberOf(input.waitMs, MAX_NUMBER);
+      if (requested !== undefined && requested > waited) result.waitClamped = true;
+    }
+    const outcomes = countOf(data?.outcomes);
+    if (outcomes !== undefined) result.outcomeCount = outcomes;
+    const stillRunning = countOf(data?.stillRunning);
+    if (stillRunning !== undefined) result.stillRunningCount = stillRunning;
   }
   return result;
+}
+
+/** The length of an allowlisted result list, clamped to the id bound. */
+function countOf(value: unknown): number | undefined {
+  return Array.isArray(value) ? Math.min(value.length, 16) : undefined;
+}
+
+/**
+ * Reduce the extension's own error text to a closed-set kind.
+ *
+ * The text arrives from the `tool_result` event, is matched here and is not
+ * stored: the observer keeps the enum, so a message naming a handle, a path or
+ * a pattern cannot reach a trace row, a spool file or a card. A message the
+ * table does not recognise is `internal`, which is what an extension crash or
+ * a schema refusal looks like to a caller.
+ */
+export function classifyError(errorText: string | undefined): FrictionErrorKind {
+  if (typeof errorText !== "string") return "internal";
+  const text = errorText.trim();
+  if (text === "") return "internal";
+  if (/^unknown handle:/i.test(text)) return "unknown-handle";
+  if (/is not owned by this pi process/i.test(text)) return "not-owned";
+  if (/no active session registry/i.test(text)) return "no-registry";
+  if (/writer lock|read-only/i.test(text)) return "read-only";
+  // An aborted call is the person pressing Escape, not the tool misbehaving.
+  // It stays a closed kind so a report can say which it was.
+  if (/aborted/i.test(text)) return "aborted";
+  if (/characters; the limit is|repeats a group that already repeats|^invalid /i.test(text)) {
+    return "invalid-pattern";
+  }
+  if (
+    /requires a command|scope must be|requires a pattern|refuses on pipe|has settled|cannot promote|does not know the key/i.test(
+      text,
+    )
+  ) {
+    return "invalid-input";
+  }
+  return "internal";
 }
 
 function enumOf<T extends string>(value: unknown, allowed: readonly string[]): T | undefined {

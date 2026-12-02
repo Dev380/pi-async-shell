@@ -19,6 +19,8 @@
 
 import { formatDuration } from "../presentation.ts";
 import {
+  ERROR_KIND_LABELS,
+  ERROR_KIND_VALUES,
   EXIT_SOURCE_VALUES,
   FEEDBACK_LABEL,
   FEEDBACK_REPOSITORY,
@@ -29,6 +31,7 @@ import {
   STATUS_VALUES,
   TRACE_TOOL_NAMES,
   type FeedbackEnvironment,
+  type FrictionErrorKind,
   type FrictionEvent,
   type FrictionKind,
   type TraceEntry,
@@ -394,19 +397,48 @@ export function formatShape(shape: TraceShape): string {
 /** A result as enum names. A field the allowlist does not name is not printed. */
 export function formatResult(result: TraceResult): string {
   if (!result || typeof result !== "object") return "—";
+  const parts = [...outcomeParts(result), ...waitParts(result)];
+  return parts.length === 0 ? "—" : parts.join(" · ");
+}
+
+/** The command's own outcome, in the order a reader scans it. */
+function outcomeParts(result: TraceResult): string[] {
   const parts: string[] = [];
   if (result.isError === true) parts.push("error");
-  if (typeof result.status === "string" && STATUS_VALUES.includes(result.status)) parts.push(result.status);
-  if (
-    typeof result.exitSource === "string" &&
-    EXIT_SOURCE_VALUES.includes(result.exitSource)
-  ) {
+  if (typeof result.status === "string" && STATUS_VALUES.includes(result.status)) {
+    parts.push(result.status);
+  }
+  if (typeof result.exitSource === "string" && EXIT_SOURCE_VALUES.includes(result.exitSource)) {
     parts.push("exitSource=" + result.exitSource);
   }
   if (result.truncated === true) parts.push("truncated");
   if (result.settled === true) parts.push("settled");
   if (result.settled === false) parts.push("no settle");
-  return parts.length === 0 ? "—" : parts.join(" · ");
+  return parts;
+}
+
+/**
+ * What a wait did, which a status alone cannot say.
+ *
+ * `waitedMs` is the wait the tool granted, so a request above its ceiling shows
+ * the clamp instead of repeating the number the caller asked for.
+ */
+function waitParts(result: TraceResult): string[] {
+  const parts: string[] = [];
+  if (result.timedOutWaiting === true) parts.push("wait expired");
+  const waited = amount(result.waitedMs);
+  if (waited !== undefined) parts.push("waitedMs=" + count(waited));
+  if (result.waitClamped === true) parts.push("clamped");
+  const outcomes = amount(result.outcomeCount);
+  if (outcomes !== undefined) parts.push("outcomes=" + count(outcomes));
+  const running = amount(result.stillRunningCount);
+  if (running !== undefined) parts.push("still running=" + count(running));
+  return parts;
+}
+
+/** A finite, non-negative number, or undefined for anything else. */
+function amount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 /** The countable facts behind a signal, in words a maintainer reads. */
@@ -424,6 +456,9 @@ export function formatEvidence(friction: FrictionEvent): string {
     parts.push(formatDuration(duration(evidence.gapMs)) + " later");
   }
   if (evidence.screenChanged === false) parts.push("screen unchanged");
+  if (typeof evidence.errorKind === "string" && ERROR_KIND_VALUES.includes(evidence.errorKind)) {
+    parts.push(ERROR_KIND_LABELS[evidence.errorKind as FrictionErrorKind]);
+  }
   // A manual report keeps what a prompt no longer interrupts for, so it says so.
   if (friction.resolved === true) parts.push("answered by the agent");
   return parts.length === 0 ? "—" : parts.join(", ");

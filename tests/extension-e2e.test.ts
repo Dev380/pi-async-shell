@@ -477,6 +477,9 @@ test("an await in mode all holds a sibling's settle until both are reported", { 
     });
     assert.equal(awaited.structuredContent.settled, true);
     assert.equal(awaited.structuredContent.outcomes.length, 2);
+    // The wait the tool granted is part of the result, so a caller that asked
+    // for more than the ceiling can see the clamp without reading the note.
+    assert.equal(awaited.structuredContent.waitMs, 20_000);
     const text = (awaited.content as { text?: string }[]).map((block) => block.text ?? "").join("\n");
     assert.match(text, new RegExp(firstId));
     assert.match(text, new RegExp(secondId));

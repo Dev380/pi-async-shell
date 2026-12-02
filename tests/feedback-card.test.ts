@@ -203,6 +203,41 @@ test("a signal the agent answered says so, so a manual report keeps it", () => {
   assert.equal(formatEvidence(hostileFriction({ evidence: { count: 2 } })), "2 observed");
 });
 
+test("a wait's result prints the wait it got, not the wait it asked for", () => {
+  assert.equal(
+    formatResult({
+      settled: false,
+      timedOutWaiting: true,
+      waitedMs: 50_000,
+      waitClamped: true,
+      outcomeCount: 0,
+      stillRunningCount: 1,
+    }),
+    "no settle · wait expired · waitedMs=50000 · clamped · outcomes=0 · still running=1",
+  );
+  // SAFETY: a hand-edited spool may carry anything; only bounded numbers print.
+  assert.equal(formatResult({ waitedMs: -1, outcomeCount: Number.NaN } as TraceResult), "—");
+});
+
+test("a classified failure is printed, and an unknown one is dropped", () => {
+  assert.equal(
+    formatEvidence(hostileFriction({ evidence: { errorKind: "unknown-handle" } })),
+    "an unknown handle",
+  );
+  assert.equal(
+    formatEvidence(hostileFriction({ evidence: { errorKind: "not-owned" } })),
+    "a handle owned by another process",
+  );
+  assert.equal(
+    formatEvidence(hostileFriction({ evidence: { errorKind: "leaked secret" } as unknown as never })),
+    "—",
+  );
+  assert.equal(
+    formatEvidence(hostileFriction({ evidence: { errorKind: "unknown-handle" }, resolved: true })),
+    "an unknown handle, answered by the agent",
+  );
+});
+
 test("evidence formatting reads as one phrase per countable fact", () => {
   assert.equal(
     formatEvidence(hostileFriction({ evidence: { count: 2, screenChanged: false } })),

@@ -166,6 +166,8 @@ const handleSchema = Type.Object({
 const awaitResultSchema = Type.Object({
   settled: Type.Boolean(),
   timedOutWaiting: Type.Boolean(),
+  /** The wait granted after the ceiling was applied. */
+  waitMs: Type.Optional(Type.Number()),
   matched: Type.Optional(
     Type.Object({ id: Type.String(), line: Type.String(), byteOffset: Type.Number() }),
   ),
@@ -978,7 +980,10 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       if (timeoutNote) lines.push(timeoutNote);
       return {
         content: [{ type: "text" as const, text: lines.join("\n") || "nothing to await" }],
-        structuredContent: json(note ? { ...result, note } : result),
+        // `waitMs` is the wait this call actually got. A caller that asked for
+        // more than the ceiling can compare, and the friction observer reports
+        // the clamp instead of repeating the number that was refused.
+        structuredContent: json({ ...result, waitMs, ...(note ? { note } : {}) }),
         details: { settled: result.settled },
       };
     },

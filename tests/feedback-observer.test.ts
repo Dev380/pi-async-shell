@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  classifyError,
   FALLBACK_WINDOW_MS,
   FrictionObserver,
   fnv1a,
@@ -33,6 +34,7 @@ interface Harness {
       input?: Record<string, unknown>;
       isError?: boolean;
       structuredContent?: unknown;
+      errorText?: string;
     },
   ): void;
 }
@@ -55,6 +57,7 @@ function harness(capacity = TRACE_CAPACITY): Harness {
         input: outcome.input ?? {},
         isError: outcome.isError ?? false,
         structuredContent: outcome.structuredContent,
+        errorText: outcome.errorText,
       });
     },
   };
@@ -131,10 +134,10 @@ function cancel(h: Harness, handle: string): void {
   });
 }
 
-function fail(h: Harness, tool: string, callId = "fail-" + ++readSequence): void {
+function fail(h: Harness, tool: string, callId = "fail-" + ++readSequence, errorText?: string): void {
   const input = { id: "sh_1" };
   h.call(tool, callId, input);
-  h.result(tool, callId, { input, isError: true });
+  h.result(tool, callId, { input, isError: true, errorText });
 }
 
 // --------------------------------------------------------------- hard failure
@@ -147,7 +150,35 @@ test("a shell tool that returns an error is a hard failure", () => {
   assert.equal(pending.length, 1);
   assert.equal(pending[0]?.kind, "hard-failure");
   assert.equal(pending[0]?.tool, "shell_send");
-  assert.match(pending[0]?.summary ?? "", /extension-level error/);
+  assert.equal(pending[0]?.evidence.errorKind, "internal", "an unclassified message is internal");
+  assert.match(pending[0]?.summary ?? "", /returned an internal error/);
+});
+
+test("an unknown handle is classified, not stored", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await", "await-1", "unknown handle: sh_eo1cv0dj");
+  const pending = h.observer.takePending();
+  assert.equal(pending[0]?.evidence.errorKind, "unknown-handle");
+  assert.match(pending[0]?.summary ?? "", /returned an unknown handle/);
+  assert.equal(
+    JSON.stringify(h.observer.signals()).includes("sh_eo1cv0dj"),
+    false,
+    "the handle from the message must not travel",
+  );
+});
+
+test("the failure classifier covers each closed kind and falls back to internal", () => {
+  assert.equal(classifyError("unknown handle: sh_1"), "unknown-handle");
+  assert.equal(classifyError("handle sh_1 is not owned by this Pi process (status: running)"), "not-owned");
+  assert.equal(classifyError("pi-async-shell has no active session registry; start a Pi session first"), "no-registry");
+  assert.equal(classifyError("shell_start requires the workspace writer lock; this process is read-only"), "read-only");
+  assert.equal(classifyError("shell_read aborted before opening the log"), "aborted");
+  assert.equal(classifyError("invalid shell_await pattern: unterminated group"), "invalid-pattern");
+  assert.equal(classifyError("shell_start requires a command"), "invalid-input");
+  assert.equal(classifyError("shell_send does not know the key \"F13\""), "invalid-input");
+  assert.equal(classifyError("typescript exploded"), "internal");
+  assert.equal(classifyError(undefined), "internal");
 });
 
 test("a user command exiting non-zero is not a hard failure", () => {
@@ -210,6 +241,66 @@ test("a second failure of the same tool reopens the signal a retry resolved", ()
   fail(h, "shell_await", "fail-2");
   assert.equal(h.observer.takePending()[0]?.resolved, false, "one open failure keeps the signal open");
   assert.equal(h.observer.takePending().length, 1, "and it is still one signal for this turn");
+});
+
+test("a repeated failure prints the classification that is still open", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await", "fail-1", "unknown handle: sh_1");
+  fail(h, "shell_await", "fail-2", "typescript exploded");
+  const pending = h.observer.takePending();
+  assert.equal(pending.length, 1, "one signal per tool and turn");
+  assert.equal(pending[0]?.evidence.errorKind, "internal", "the evidence describes the open failure");
+  assert.match(pending[0]?.summary ?? "", /returned an internal error/);
+  assert.equal(pending[0]?.resolved, false);
+  assert.deepEqual(pending[0]?.trace, [1, 2], "and names the row that is still open");
+});
+
+test("two tools that fail in one turn can both recover", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await", "fail-a");
+  fail(h, "shell_read", "fail-b");
+  h.call("shell_await", "ok-a", { ids: "sh_1" });
+  h.result("shell_await", "ok-a", { input: { ids: "sh_1" }, structuredContent: { settled: true } });
+  h.call("shell_read", "ok-b", { id: "sh_1" });
+  h.result("shell_read", "ok-b", { input: { id: "sh_1" }, structuredContent: { status: "completed" } });
+  const pending = h.observer.takePending();
+  assert.deepEqual(
+    pending.map((event) => event.resolved),
+    [true, true],
+    "resolution is per tool: a marker remembers only the last failure",
+  );
+});
+
+test("each bash call names its own row while another is still pending", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  fail(h, "shell_await", "fail-a");
+  h.call("bash", "bash-1", { command: "pnpm test" });
+  fail(h, "shell_read", "fail-b");
+  h.call("bash", "bash-2", { command: "pnpm lint" });
+  h.result("bash", "bash-1", {});
+  h.result("bash", "bash-2", {});
+  const fallbacks = h.observer.takePending().filter((event) => event.kind === "bash-fallback");
+  assert.deepEqual(
+    fallbacks.map((event) => event.trace),
+    [[1, 3], [2, 4]],
+    "an unresolved call must not lose its anchor to the next one",
+  );
+});
+
+test("a signal's row outlives the ring that dropped it", () => {
+  const h = harness(3);
+  h.observer.beginTurn();
+  fail(h, "shell_await", "fail-1");
+  for (let index = 0; index < 3; index += 1) status(h, "sh_1", true);
+  assert.deepEqual(
+    h.observer.trace().map((row) => row.index),
+    [1, 2, 3, 4],
+    "three rows fit the ring; the anchored row comes back",
+  );
+  assert.deepEqual(h.observer.signals()[0]?.trace, [1]);
 });
 
 test("a different tool succeeding does not clear the failure marker", () => {
@@ -639,6 +730,40 @@ test("the observer keeps only allowlisted result enums and booleans", () => {
     truncated: true,
     settled: false,
   });
+});
+
+test("a wait's own facts are kept: what it got, whether it expired, and how much settled", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  const input = { ids: "sh_1", waitMs: 55_000 };
+  h.call("shell_await", "await-1", input);
+  h.result("shell_await", "await-1", {
+    input,
+    structuredContent: {
+      settled: false,
+      timedOutWaiting: true,
+      waitMs: 50_000,
+      outcomes: [],
+      stillRunning: [{ id: "sh_1", status: "running" }],
+    },
+  });
+  assert.deepEqual(h.observer.trace()[0]?.result, {
+    settled: false,
+    timedOutWaiting: true,
+    waitedMs: 50_000,
+    waitClamped: true,
+    outcomeCount: 0,
+    stillRunningCount: 1,
+  });
+});
+
+test("mode all is a real read mode and reaches the trace", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  const input = { id: "sh_1", mode: "all", lines: 40 };
+  h.call("shell_read", "read-all", input);
+  h.result("shell_read", "read-all", { input, structuredContent: { id: "sh_1", status: "completed" } });
+  assert.equal(h.observer.trace()[0]?.shape.mode, "all");
 });
 
 test("a pattern wait records that a regex was used, not the regex", () => {

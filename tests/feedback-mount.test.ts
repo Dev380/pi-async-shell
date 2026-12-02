@@ -124,6 +124,38 @@ test("the extension declares the hooks and the command the feedback policy needs
   assert.match(command?.description ?? "", /preference/);
 });
 
+test("a failed tool's message is classified, never stored", async () => {
+  const dir = tempCwd("pas-mount-");
+  const mount = fakePi();
+  mountFeedback(mount.pi, { dir, extensionVersion: "0.2.4", piVersion: "1.6.0" });
+  const { ui } = fakeUi({ select: () => OPT_IN_CHOICES[0] });
+  const ctx = context(ui, { hasUI: false });
+
+  await mount.emit("session_start", { reason: "new" }, ctx);
+  await mount.emit("agent_start", {}, ctx);
+  await mount.emit(
+    "tool_call",
+    { toolName: "shell_await", toolCallId: "await-x", input: { ids: "sh_secret01" } },
+    ctx,
+  );
+  await mount.emit(
+    "tool_result",
+    {
+      toolName: "shell_await",
+      toolCallId: "await-x",
+      input: { ids: "sh_secret01" },
+      isError: true,
+      content: [{ type: "text", text: "unknown handle: sh_secret01" }],
+    },
+    ctx,
+  );
+  await mount.emit("agent_settled", { aborted: false }, ctx);
+
+  const spool = readFileSync(join(dir, "pending-feedback.json"), "utf8");
+  assert.ok(spool.includes("unknown-handle"), "the closed-set kind reaches the spool");
+  assert.equal(spool.includes("sh_secret01"), false, "the handle from the message never travels");
+});
+
 test("a headless settlement opens no dialog and spools a zero-payload trace", async () => {
   const dir = tempCwd("pas-mount-");
   const mount = fakePi();
