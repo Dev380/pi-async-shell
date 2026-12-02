@@ -1,6 +1,6 @@
 ---
 name: async-shell
-description: Run and supervise durable asynchronous shell work in pi-async-shell. Use for dev servers, slow builds, tests, parallel commands, readiness waits, workspace promotion, and interactive PTY programs.
+description: Run and supervise durable asynchronous, background, and interactive shell executions in pi-async-shell. Use for dev servers, background commands, slow builds, tests, parallel commands, readiness waits, workspace promotion, and interactive PTY programs.
 ---
 
 # Async shell workflows
