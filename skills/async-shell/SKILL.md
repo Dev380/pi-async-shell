@@ -16,6 +16,7 @@ Commands use /bin/bash -c by default. The fallback is /bin/sh. The runtime ignor
 - Use shell_start for slow commands, parallel commands, durable logs, or work that outlives the turn. Keep Pi's bash tool for commands that finish within two seconds and need no log.
 - Preserve complete command output in the durable log. Use shell_read instead of tail, head, grep, or wc output pipes. Output pipes can truncate the log or replace the source exit code.
 - Pass cwd to shell_start instead of prefixing the command with cd.
+- Keep the handle. A codemode script shares no local variables with the next one, so return the `id` when a later call needs it: `text(JSON.stringify({ id: s.id, status: s.status }))`. `shell_await` with an id that no result ever printed is refused as an unknown handle. When the next step depends on the start, do both in one script.
 - Finish independent work before waiting. Use at most one long blocking wait in each codemode script. Reserve time within the 60-second script budget. When a full-length wait expires, end the turn. Let completion delivery resume the work.
 - Before starting a wait, identify the later action that uses its outcome. When no later action needs an external state change, report the verified result and stop. Skip polling and watchers in this case.
 - When a later action needs an external state change, start one command that exits on that change. Set timeoutSeconds. Await that command once. If the wait expires, end the turn and let completion delivery resume the work.
