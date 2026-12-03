@@ -15,14 +15,16 @@ permissions:
 
 jobs:
   verify:
-    name: node ${{ matrix.node }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         # The floor declared by engines, plus the current release. Everything
-        # between them is covered by the two ends.
+        # between them is covered by the two ends. macOS runs the same suite so
+        # the capability-gated paths are exercised on both supported platforms.
+        os: [ubuntu-latest, macos-latest]
         node: ['22.19.0', '26']
     steps:
       - uses: actions/checkout@v7
