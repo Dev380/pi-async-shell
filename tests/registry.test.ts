@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fence, verifyGone } from "../src/core/containment.ts";
 import { processIdentity, readProcStat, taggedPids } from "../src/core/identity.ts";
+import { pty, signals } from "../src/core/platform.ts";
+
+const setsidAvailable = signals && spawnSync("setsid", ["true"], { stdio: "ignore" }).status === 0;
 import { makeRegistry, sleep, tempCwd, waitFor } from "./helpers.ts";
 import type { CompletionRecord } from "../src/core/types.ts";
 
@@ -179,7 +182,7 @@ test("a pattern wait with since=now cannot re-match an answered prompt", async (
   }
 });
 
-test("an await pattern matches a prompt before a newline arrives", async () => {
+test("an await pattern matches a prompt before a newline arrives", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd());
   try {
     const handle = await registry.start({ command: 'printf "Proceed? "; sleep 60', binding: "pty" });
@@ -196,7 +199,7 @@ test("an await pattern matches a prompt before a newline arrives", async () => {
   }
 });
 
-test("cancel proves the tree is gone, including a setsid escapee", async () => {
+test("cancel proves the tree is gone, including a setsid escapee", { skip: !setsidAvailable }, async () => {
   const registry = makeRegistry(tempCwd());
   try {
     const handle = await registry.start({
@@ -213,7 +216,7 @@ test("cancel proves the tree is gone, including a setsid escapee", async () => {
   }
 });
 
-test("the fence reaches a child that cleared its env and lost its parent", async () => {
+test("the fence reaches a child that cleared its env and lost its parent", { skip: !signals }, async () => {
   // The adversarial shape: the grandchild has no tag (`env -i`), and once the
   // shell between it and Pi exits it is reparented to init, so the ppid walk
   // cannot see it. It never calls setsid, so its process group still names it.
@@ -267,7 +270,7 @@ test("the fence reaches a child that cleared its env and lost its parent", async
   }
 });
 
-test("graceful cancel uses SIGTERM before the fence", async () => {
+test("graceful cancel uses SIGTERM before the fence", { skip: !signals }, async () => {
   const registry = makeRegistry(tempCwd());
   try {
     const handle = await registry.start({
@@ -285,7 +288,7 @@ test("graceful cancel uses SIGTERM before the fence", async () => {
   }
 });
 
-test("the ready marker works without any shell_start readiness declaration", async () => {
+test("the ready marker works without any shell_start readiness declaration", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd());
   try {
     for (const binding of ["pipe", "pty"] as const) {
@@ -416,7 +419,7 @@ test("promotion refuses the retired to: session direction", async () => {
   }
 });
 
-test("promotion widens default pipe and pty sessions to workspace", async () => {
+test("promotion widens default pipe and pty sessions to workspace", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd());
   registry.setWorkspaceOwner(true);
   try {
@@ -449,7 +452,7 @@ test("shell_send refuses on a pipe binding", async () => {
   }
 });
 
-test("settled executions reject promotion and terminal input", async () => {
+test("settled executions reject promotion and terminal input", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd());
   try {
     const pipe = await registry.start({ command: "echo settled", scope: "session" });

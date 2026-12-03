@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bootId } from "../src/core/identity.ts";
+import { pty } from "../src/core/platform.ts";
 import { acquireWorkspaceLock, readLock, releaseWorkspaceLock } from "../src/core/workspace-lock.ts";
 import { makeRegistry, tempCwd, waitFor } from "./helpers.ts";
 
@@ -186,7 +187,7 @@ test("a read-only observer never adopts workspace handles", async () => {
   }
 });
 
-test("a read-only observer can inspect but cannot mutate workspace executions", async () => {
+test("a read-only observer can inspect but cannot mutate workspace executions", { skip: !pty }, async () => {
   const cwd = tempCwd("pas-ws-");
   const owner = makeRegistry(cwd, { sessionId: "owner" });
   owner.setWorkspaceOwner(true);

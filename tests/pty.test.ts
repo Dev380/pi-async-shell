@@ -3,13 +3,14 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keyToBytes } from "../src/core/keys.ts";
+import { pty } from "../src/core/platform.ts";
 import { makeRegistry, tempCwd, waitFor } from "./helpers.ts";
 
 async function waitForStdin(dir: string): Promise<void> {
   assert.equal(await waitFor(() => existsSync(join(dir, "stdin.fifo")), 5000), true, "the pty stdin FIFO must exist");
 }
 
-test("pty gives the child a terminal and accepts stdin", async () => {
+test("pty gives the child a terminal and accepts stdin", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({
@@ -41,7 +42,7 @@ test("pty gives the child a terminal and accepts stdin", async () => {
   }
 });
 
-test("ptyView is the rendered screen, not the raw stream", async () => {
+test("ptyView is the rendered screen, not the raw stream", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({
@@ -64,7 +65,7 @@ test("ptyView is the rendered screen, not the raw stream", async () => {
   }
 });
 
-test("a pty does not hand its command an ignored SIGINT", async () => {
+test("a pty does not hand its command an ignored SIGINT", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     // POSIX gives the child of an asynchronous list SIG_IGN for INT and QUIT, and
@@ -86,7 +87,7 @@ test("a pty does not hand its command an ignored SIGINT", async () => {
   }
 });
 
-test("a pty cancel interrupts the terminal instead of waiting out the grace period", async () => {
+test("a pty cancel interrupts the terminal instead of waiting out the grace period", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({ command: "cat", binding: "pty", scope: "session" });
@@ -101,7 +102,7 @@ test("a pty cancel interrupts the terminal instead of waiting out the grace peri
   }
 });
 
-test("a pty has one stream, and a stderr request says so instead of timing out", async () => {
+test("a pty has one stream, and a stderr request says so instead of timing out", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({
@@ -125,7 +126,7 @@ test("a pty has one stream, and a stderr request says so instead of timing out",
   }
 });
 
-test("a start request key and a send request key are separate namespaces", async () => {
+test("a start request key and a send request key are separate namespaces", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({
@@ -200,7 +201,7 @@ test("an unknown key name throws, naming the key and what it accepts", () => {
   );
 });
 
-test("pty accepts key chords through shell_send", async () => {
+test("pty accepts key chords through shell_send", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({
@@ -219,7 +220,7 @@ test("pty accepts key chords through shell_send", async () => {
   }
 });
 
-test("a request id makes shell_send replay-safe", async () => {
+test("a request id makes shell_send replay-safe", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({
@@ -240,7 +241,7 @@ test("a request id makes shell_send replay-safe", async () => {
   }
 });
 
-test("workspace + pty is a reachable cell, not a coercion", async () => {
+test("workspace + pty is a reachable cell, not a coercion", { skip: !pty }, async () => {
   const diagnostics: string[] = [];
   const registry = makeRegistry(tempCwd("pas-pty-"), {
     onDiagnostic: (message) => diagnostics.push(message),
@@ -260,7 +261,7 @@ test("workspace + pty is a reachable cell, not a coercion", async () => {
   }
 });
 
-test("a pty starts in a workspace whose path contains a space", async () => {
+test("a pty starts in a workspace whose path contains a space", { skip: !pty }, async () => {
   // The launcher path used to be pasted into `script -c` unquoted, so this
   // directory failed with "cannot open /tmp/pas" while a pipe binding worked.
   const registry = makeRegistry(tempCwd("pas pty space "));
@@ -276,7 +277,7 @@ test("a pty starts in a workspace whose path contains a space", async () => {
 });
 
 
-test("a pty recording stops at the log cap without killing the command", async () => {
+test("a pty recording stops at the log cap without killing the command", { skip: !pty }, async () => {
   // `script --output-limit` would end the session at the limit, which turns a
   // logging policy into a process policy. The bounded writer keeps the process
   // alive and stops appending, so the cap costs output and nothing else.
@@ -308,7 +309,7 @@ test("a pty recording stops at the log cap without killing the command", async (
   }
 });
 
-test("the pty is sized at spawn time instead of degrading to 0 0", async () => {
+test("the pty is sized at spawn time instead of degrading to 0 0", { skip: !pty }, async () => {
   // 200x50 on purpose: the default is 80x24, so a replay that fell back to it
   // would render at the wrong width and the note would say so.
   const registry = makeRegistry(tempCwd("pas-pty-"), { env: { COLUMNS: "200", LINES: "50" } });
@@ -333,7 +334,7 @@ test("the pty is sized at spawn time instead of degrading to 0 0", async () => {
   }
 });
 
-test("a ptyView read is a viewport, and only a byte stream names a next page", async () => {
+test("a ptyView read is a viewport, and only a byte stream names a next page", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({

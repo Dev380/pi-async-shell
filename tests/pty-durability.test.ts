@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { ShellRegistry } from "../src/core/registry.ts";
 import { taggedPids } from "../src/core/identity.ts";
+import { pty, signals } from "../src/core/platform.ts";
 import { acquireWorkspaceLock } from "../src/core/workspace-lock.ts";
 import { sleep, tempCwd, waitFor } from "./helpers.ts";
 
@@ -91,7 +92,7 @@ async function adoptAndDrive(cwd: string, record: Record, logPath: string, bindi
   }
 }
 
-test("a workspace pty survives a hard Pi exit and is re-adopted", { timeout: 90_000 }, async () => {
+test("a workspace pty survives a hard Pi exit and is re-adopted", { timeout: 90_000, skip: !pty }, async () => {
   const cwd = tempCwd("pas-pty-durable-");
   const { child, record, logPath } = await startProducer(cwd);
   assert.equal(record.scope, "workspace");
@@ -106,7 +107,7 @@ test("a workspace pty survives a hard Pi exit and is re-adopted", { timeout: 90_
   await adoptAndDrive(cwd, record, logPath);
 });
 
-test("a promoted pty survives the Pi that promoted it", { timeout: 90_000 }, async () => {
+test("a promoted pty survives the Pi that promoted it", { timeout: 90_000, skip: !pty }, async () => {
   const cwd = tempCwd("pas-pty-promote-");
   const { child, record, logPath } = await startProducer(cwd, "promote");
   assert.equal(record.scope, "workspace", "promotion widened the scope");
@@ -122,7 +123,7 @@ test("a promoted pty survives the Pi that promoted it", { timeout: 90_000 }, asy
   await adoptAndDrive(cwd, record, logPath);
 });
 
-test("a promoted default pipe survives the Pi that promoted it", { timeout: 90_000 }, async () => {
+test("a promoted default pipe survives the Pi that promoted it", { timeout: 90_000, skip: !signals }, async () => {
   const cwd = tempCwd("pas-pipe-promote-");
   const { child, record, logPath } = await startProducer(cwd, "promote", "pipe");
   assert.equal(record.scope, "workspace");
@@ -135,7 +136,7 @@ test("a promoted default pipe survives the Pi that promoted it", { timeout: 90_0
   await adoptAndDrive(cwd, record, logPath, "pipe");
 });
 
-test("an unpromoted session pty stops when its owner is killed", { timeout: 30_000 }, async () => {
+test("an unpromoted session pty stops when its owner is killed", { timeout: 30_000, skip: !pty }, async () => {
   const cwd = tempCwd("pas-pty-owner-loss-");
   const { child, record, logPath } = await startProducer(cwd, "session", "pty");
   assert.equal(record.scope, "session");
@@ -149,7 +150,7 @@ test("an unpromoted session pty stops when its owner is killed", { timeout: 30_0
   assert.equal(countTicks(logPath), before, "a dead terminal must not keep recording ticks");
 });
 
-test("an unpromoted session pipe stops when its owner is killed", { timeout: 30_000 }, async () => {
+test("an unpromoted session pipe stops when its owner is killed", { timeout: 30_000, skip: !signals }, async () => {
   const cwd = tempCwd("pas-pipe-owner-loss-");
   const { child, record, logPath } = await startProducer(cwd, "session", "pipe");
   assert.equal(record.scope, "session");
