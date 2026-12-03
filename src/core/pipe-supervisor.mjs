@@ -5,11 +5,11 @@ import { spawn } from "node:child_process";
 import {
   createReadStream,
   createWriteStream,
-  readFileSync,
   renameSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { processIdentity } from "./identity.ts";
 
 const [dir, shell, command, capArgument, watchArgument] = process.argv.slice(2);
 if (!dir || !shell || command === undefined) {
@@ -27,12 +27,13 @@ function writeJsonAtomic(name, value) {
 }
 
 function identity() {
-  const raw = readFileSync("/proc/self/stat", "utf8");
-  const fields = raw.slice(raw.lastIndexOf(")") + 2).trim().split(/\s+/);
+  const own = processIdentity(process.pid);
+  if (!own) throw new Error("cannot read own process identity");
   writeJsonAtomic("pid.json", {
-    pid: process.pid,
-    pgid: Number(fields[2]),
-    starttime: Number(fields[19]),
+    pid: own.pid,
+    pgid: own.pgid,
+    starttime: own.start,
+    bootId: own.bootId,
   });
 }
 identity();

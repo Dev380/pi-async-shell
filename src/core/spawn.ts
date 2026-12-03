@@ -16,14 +16,10 @@ import { clampPtySize, type PtySize } from "./types.ts";
  */
 export type { PtySize } from "./types.ts";
 
-const IDENTITY_LINES = [
-  "st=$(cut -d' ' -f22 /proc/$$/stat 2>/dev/null || echo 0)",
-  "pg=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')",
-  "printf '{\"pid\":%s,\"pgid\":%s,\"starttime\":%s}\\n' \"$$\" \"$pg\" \"$st\" > \"$d/pid.tmp\" && mv \"$d/pid.tmp\" \"$d/pid.json\"",
-];
-
 const EXIT_RECORD_LINES = [
-  "now=$(date +%s%3N 2>/dev/null || echo $(( $(date +%s) * 1000 )))",
+  // GNU date's +%s%3N is not portable. Node is already the runtime, so it
+  // writes the epoch milliseconds the registry expects.
+  "now=$(\"$PI_ASYNC_SHELL_NODE\" -e 'process.stdout.write(String(Date.now()))' 2>/dev/null || echo 0)",
   "printf '{\"exitCode\":%s,\"endedAt\":%s}\\n' \"$rc\" \"$now\" > \"$d/exit.tmp\" && mv \"$d/exit.tmp\" \"$d/exit.json\"",
 ];
 
@@ -47,7 +43,9 @@ export const PTY_WRAPPER = [
   "#!/bin/sh",
   "# $1 = exec dir, $2 = 1 when the owner must not be outlived, $3 = log cap",
   "d=$1; watch=$2; cap=$3",
-  ...IDENTITY_LINES,
+  "# The shell cannot read a portable start time. The Node helper writes",
+  "# pid.json from the shared platform identity module before the command runs.",
+  '"$PI_ASYNC_SHELL_NODE" --no-warnings "$PI_ASYNC_SHELL_PID_WRITER" "$d" "$$" || exit 1',
   'fifo="$d/stdin.fifo"',
   'rm -f "$fifo" "$d/script.rc"',
   'mkfifo -m 600 "$fifo" || exit 1',
@@ -202,6 +200,8 @@ function childEnv(ctx: SpawnContext): NodeJS.ProcessEnv {
     // The wrapper runs the recording writer by absolute path: a `node` from
     // PATH could be a different runtime than the one loading this extension.
     PI_ASYNC_SHELL_NODE: process.execPath,
+    // The pty wrapper asks Node for its own identity instead of parsing /proc.
+    PI_ASYNC_SHELL_PID_WRITER: fileURLToPath(new URL("./pid-json.mjs", import.meta.url)),
   };
 }
 
