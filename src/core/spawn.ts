@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Writable } from "node:stream";
 import { EXEC_TAG_ENV } from "./containment.ts";
-import { assertLinux } from "./identity.ts";
+import { assertSupported, platform, pty } from "./platform.ts";
 import { clampPtySize, type PtySize } from "./types.ts";
 
 /**
@@ -216,7 +216,7 @@ export interface SpawnedPipe {
  * Session scope adds only an fd 3 owner watch, so promotion needs no respawn.
  */
 export function spawnPipe(ctx: SpawnContext, durable: boolean): SpawnedPipe {
-  assertLinux();
+  assertSupported();
   const supervisor = fileURLToPath(new URL("./pipe-supervisor.mjs", import.meta.url));
   const child = spawn(
     process.execPath,
@@ -241,7 +241,13 @@ export interface SpawnedPty {
 }
 
 export function spawnPty(ctx: SpawnContext, options: { watch: boolean }): SpawnedPty {
-  assertLinux();
+  assertSupported();
+  if (!pty) {
+    throw new Error(
+      `pi-async-shell pty is not available on ${platform}; use binding "pipe". ` +
+        "The script(1) wrapper is Linux-only; the node-pty backend is proposed in docs/rfcs/0002-node-pty-pty-backend.md.",
+    );
+  }
   const wrapper = writeWrapper(ctx.dir, "pty-wrapper.sh", PTY_WRAPPER);
   linkRecordingWriter(ctx.dir);
   linkToCombined(ctx.dir, "stdout.log");

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { bootId, identityAlive } from "./identity.ts";
+import { bootId, identityAlive, processIdentity } from "./identity.ts";
 import type { RegistryPaths } from "./paths.ts";
 
 export interface LockHolder {
@@ -80,14 +80,5 @@ function safeUnlink(path: string): void {
 }
 
 function readStart(pid: number): number | undefined {
-  try {
-    const raw = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const close = raw.lastIndexOf(")");
-    if (close < 0) return undefined;
-    const fields = raw.slice(close + 2).trim().split(/\s+/);
-    const start = Number(fields[19]);
-    return Number.isFinite(start) ? start : undefined;
-  } catch {
-    return undefined;
-  }
+  return processIdentity(pid)?.start;
 }

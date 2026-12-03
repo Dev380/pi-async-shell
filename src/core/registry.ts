@@ -16,7 +16,6 @@ import {
 import { join } from "node:path";
 import { fence, signalGroup, verifyGone } from "./containment.ts";
 import {
-  assertLinux,
   bootId,
   identityAlive,
   processIdentity,
@@ -24,6 +23,7 @@ import {
   type ProcIdentity,
   type ProcessGroupRef,
 } from "./identity.ts";
+import { assertSupported } from "./platform.ts";
 import {
   createExecutionLifecycle,
   executionLifecycleStatus,
@@ -163,7 +163,7 @@ export class ShellRegistry {
   private gcTimer?: NodeJS.Timeout;
 
   constructor(options: RegistryOptions) {
-    assertLinux();
+    assertSupported();
     this.options = options;
     this.cwd = options.cwd;
     this.sessionId = options.sessionId;
@@ -1270,11 +1270,17 @@ export class ShellRegistry {
     const check = () => {
       if (isExecutionSettled(exec.lifecycle)) return;
       if (!exec.identity) {
-        const pidRecord = readJson<{ pid: number; pgid: number; starttime: number }>(pidPath);
+        const pidRecord = readJson<{ pid: number; pgid: number; starttime: number; bootId?: string }>(
+          pidPath,
+        );
         if (pidRecord) {
           exec.handle.pid = pidRecord.pid;
           exec.handle.pgid = pidRecord.pgid;
-          exec.identity = { bootId: bootId(), pid: pidRecord.pid, start: pidRecord.starttime };
+          exec.identity = {
+            bootId: pidRecord.bootId ?? bootId(),
+            pid: pidRecord.pid,
+            start: pidRecord.starttime,
+          };
           exec.identities.push(exec.identity);
           exec.meta.identity = exec.identity;
         }

@@ -19,7 +19,7 @@ import { StringEnum, type JsonObject } from "@earendil-works/pi-ai";
 import { Type, type TUnsafe } from "typebox";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { assertLinux } from "./core/identity.ts";
+import { assertSupported } from "./core/platform.ts";
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS, ShellRegistry } from "./core/registry.ts";
 import { claimHandoff, handoffKey, publishHandoff } from "./core/reload-hub.ts";
 import { acquireWorkspaceLock, releaseWorkspaceLock } from "./core/workspace-lock.ts";
@@ -347,7 +347,7 @@ function releaseHeldSettle(id: string): void {
 }
 
 function requireRegistry(): ShellRegistry {
-  assertLinux();
+  assertSupported();
   if (!state.registry) {
     throw new Error("pi-async-shell has no active session registry; start a Pi session first");
   }
@@ -627,7 +627,7 @@ const toolPromptGuidelines = {
 };
 
 export default function piAsyncShell(pi: ExtensionAPI): void {
-  assertLinux();
+  assertSupported();
   state.pi = pi;
   const shellPolicy = resolveShell(process.env);
   state.shellPolicyText = describeShellPolicy(shellPolicy);
@@ -635,7 +635,7 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
   // ---------------------------------------------------------------- lifecycle
 
   pi.on("session_start", async (event, ctx) => {
-    assertLinux();
+    assertSupported();
     if (event.reason !== "reload") {
       // Extension modules can be reused by another session in the same process.
       // Delivery state belongs to one activation; a reload is the exception

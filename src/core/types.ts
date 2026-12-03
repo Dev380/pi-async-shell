@@ -168,6 +168,35 @@ export interface ProcessIdentity {
   start: number;
 }
 
+/** One process-table row, in the units of the platform that produced it. */
+export interface ProcStat {
+  pid: number;
+  state: string;
+  ppid: number;
+  pgid: number;
+  start: number;
+}
+
+export interface ProcIdentity extends ProcessIdentity {
+  /** The process group at capture time; the cheap containment fallback. */
+  pgid?: number;
+}
+
+export interface ProcEntry {
+  pid: number;
+  ppid: number;
+  pgid: number;
+  start: number;
+  state: string;
+}
+
+/** A process group this execution owns, and the earliest start time it may contain. */
+export interface ProcessGroupRef {
+  pgid: number;
+  /** Start time of the group leader, in the platform's start-time units. */
+  since: number;
+}
+
 export interface ShellHandle {
   id: string;
   name: string;

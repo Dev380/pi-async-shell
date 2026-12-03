@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertLinux } from "../src/core/identity.ts";
+import { assertSupported, capabilitiesFor } from "../src/core/platform.ts";
 import {
   collectRegistryGarbage,
   ensureRegistryDirs,
@@ -70,10 +70,14 @@ test("sensitive ambient variables are filtered and explicit env values win", asy
   }
 });
 
-test("non-Linux platforms fail clearly instead of returning an empty process tree", () => {
-  assert.doesNotThrow(() => assertLinux("linux"));
-  assert.throws(() => assertLinux("darwin"), /supports Linux only.*darwin/);
-  assert.throws(() => assertLinux("win32"), /supports Linux only.*win32/);
+test("platform capabilities select the supported implementation", () => {
+  assert.equal(capabilitiesFor("linux").procfs, true);
+  assert.equal(capabilitiesFor("darwin").procfs, false);
+  assert.equal(capabilitiesFor("darwin").signals, true);
+  assert.equal(capabilitiesFor("win32").supported, false);
+  assert.doesNotThrow(() => assertSupported("linux"));
+  assert.doesNotThrow(() => assertSupported("darwin"));
+  assert.throws(() => assertSupported("win32"), /does not support win32/);
 });
 
 test("runtime directories are owner-only", () => {
