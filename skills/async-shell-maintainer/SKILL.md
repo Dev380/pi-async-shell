@@ -67,6 +67,10 @@ The internal wait observes exit or readiness without consuming completion. The c
 
 pipe-supervisor.mjs drains pipe output and writes bounded files. recording-writer.mjs bounds PTY recordings between script(1) and the file. Both mechanisms retain the output prefix after the cap. Registry GC deletes expired terminal history.
 
+### Platform mechanics
+
+platform.ts reports capabilities and assertSupported replaces the old Linux check. linux.ts implements identity and containment through procfs. darwin.ts implements the same contract through sysctl and ps. identity.ts and containment.ts select the implementation, and containment-core.ts holds the shared fence. pty is Linux-only until docs/rfcs/0002-node-pty-pty-backend.md is accepted; pipe runs on Linux and macOS.
+
 One writer lock controls workspace mutation. Read-only observers retain status and log reads. workspaceOwner reports the current process's ownership.
 
 ### Prompt and skill maintenance

@@ -1,12 +1,12 @@
 # Contributing to pi-async-shell
 
-pi-async-shell is a Linux-only Pi extension that supervises shell executions. It is deliberately narrow: seven tools that start, wait on, read, promote, write to, cancel and inspect shell handles. It does not spawn agents, run multi-model workflows, or attach a human terminal. A change that widens that scope needs an issue first.
+pi-async-shell is a Linux and macOS Pi extension that supervises shell executions. It is deliberately narrow: seven tools that start, wait on, read, promote, write to, cancel and inspect shell handles. It does not spawn agents, run multi-model workflows, or attach a human terminal. A change that widens that scope needs an issue first.
 
 Issues, pull requests and reviews are welcome in English or Chinese.
 
 ## Requirements
 
-- Linux. The runtime reads procfs, and the `pty` binding uses `script(1)`, `mkfifo(1)` and `stty(1)`.
+- Linux or macOS. The runtime reads procfs on Linux and `sysctl`/`ps` on macOS. The `pty` binding uses `script(1)`, `mkfifo(1)` and `stty(1)`, and is Linux-only in this release.
 - Node.js 22.19.0 or later. `.node-version` and `.nvmrc` pin that floor, and CI runs it alongside the current release. The test suite runs `.ts` files directly through Node's built-in type stripping.
 - pnpm 12.21.0, the version pinned by `packageManager` in `package.json`. pnpm installs that version for you when the one on `PATH` is older.
 
@@ -50,7 +50,7 @@ The host packages are also declared in `peerDependencies` with a `*` range, whic
 | `pnpm run docs:links` | lychee over the documentation set, offline. Needs `lychee` on `PATH`. |
 | `pnpm run docs` | All three documentation gates. |
 
-The suite starts real processes and a real Pi SDK session driven by a faux provider. It needs a Linux machine with a writable `/tmp`; it needs no network access.
+The suite starts real processes and a real Pi SDK session driven by a faux provider. It needs a Linux or macOS machine with a writable `/tmp`; it needs no network access. PTY tests skip on macOS until the `node-pty` backend in `docs/rfcs/0002-node-pty-pty-backend.md` lands.
 
 ## What a change needs
 
@@ -122,7 +122,7 @@ pnpm bench
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): a `type(scope): subject` header, where the type is one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` or `revert`, the scope is optional and lowercase, and the subject is imperative, lowercase and has no trailing period. `fix(shell_read): clamp the log cap to the header line` shows the shape.
 - A breaking change carries `!` before the colon and a `BREAKING CHANGE:` footer. Release commits read `chore(release): 0.2.0`.
 - Describe what changed, why, and what you ran. Paste the failing output when the change fixes a bug.
-- CI runs `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test` and `pnpm pack --dry-run` on Linux, on Node.js 22.19.0 and on the current release, plus `pnpm test:feedback:mutation` and the documentation gates. pnpm is the only package manager in the pipeline: the publish job calls `pnpm publish`, and its registry probe is an HTTP request, not a second package manager. A pull request that leaves CI red will not be merged.
+- CI runs `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test` and `pnpm pack --dry-run` on Linux and macOS, on Node.js 22.19.0 and on the current release, plus `pnpm test:feedback:mutation` and the documentation gates. pnpm is the only package manager in the pipeline: the publish job calls `pnpm publish`, and its registry probe is an HTTP request, not a second package manager. A pull request that leaves CI red will not be merged.
 
 ## Licensing of contributions
 

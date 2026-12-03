@@ -4,6 +4,21 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Added
+
+- macOS support through a capability layer. `src/core/platform.ts` reports `procfs`, `signals`, `pty` and the other values the runtime branches on, and `assertSupported` replaces the single Linux check. Linux keeps the procfs implementation in `src/core/linux.ts`; macOS implements the same identity and containment contract in `src/core/darwin.ts` with `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` environment tags. `identity.ts` and `containment.ts` are portable facades over the selected implementation, and `containment-core.ts` holds the shared fence algorithm.
+- `macos-latest` CI coverage alongside Linux, with fixture-based unit tests for the Darwin boot-id and process-table parsers so the macOS paths are exercised without a macOS host.
+- `docs/rfcs/0002-node-pty-pty-backend.md`, the required RFC before the `script(1)` PTY wrapper can be replaced by `node-pty`. The `script(1)` backend remains in place in this release.
+
+### Changed
+
+- `pid.json` is written by Node, not by shell. `pipe-supervisor.mjs` writes its own identity through the shared platform identity module, and the pty wrapper invokes `pid-json.mjs`, which writes the wrapper's identity through the same module. The shell no longer reads `/proc/<pid>/stat`, which silently produced `starttime: 0` on macOS. The pty exit record also gets `endedAt` from Node instead of the GNU-only `date +%s%3N`.
+- `package.json` declares `os: ["linux", "darwin"]`. `assertLinux` is gone from all seven call sites; `assertSupported` is driven by the capability values. `spawnPty` refuses with a capability error on macOS, where `binding: "pipe"` is the supported path, instead of failing inside a util-linux `script(1)` command line.
+- The `maintenance`, `pty`, `pty-durability` and `registry` suites assert capabilities and skip PTY or signal-specific cases on platforms that lack them.
+
+- macOS process start times come from `lstart` and have one-second precision. A pid reused within the same second can be indistinguishable, where Linux clock ticks would separate it.
+- macOS `pty` is not available yet. The `script(1)` wrapper uses util-linux flags, and replacing it is the subject of the new RFC.
+
 ## [0.2.7] - 2026-12-02
 
 ### Added

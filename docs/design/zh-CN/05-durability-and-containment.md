@@ -3,8 +3,12 @@ kind: empirical
 applies_to: 0.2.7
 tracks:
   - src/core/containment.ts
+  - src/core/containment-core.ts
   - src/core/identity.ts
   - src/core/workspace-lock.ts
+  - src/core/platform.ts
+  - src/core/linux.ts
+  - src/core/darwin.ts
 ---
 
 # 05. Pi Durable 给了什么启发，以及如何翻译
@@ -96,6 +100,8 @@ Pi Durable 的持久性是**记录**的持久性。它的执行抽象是环境�
 
 采用的做法：进程组**与**标签，而不是二选一。进程组是廉价的优雅路径。它是在 `environ` 不可读时唯一可用的路径。标签是遏制保证。取消与超时在每个作用域都会触发围栏。所有者退出只对 `session` 触发围栏，因为 `workspace` 句柄没有所有者监视。这个机制让 `session` 无泄漏，又让 `workspace` 可被认领。
 
+这三个视图是同一份契约背后的平台实现。`src/core/linux.ts` 读取 `/proc/*/environ`、`/proc/<pid>/stat` 与 procfs 进程表。`src/core/darwin.ts` 通过 `ps -E` 读取环境标签，并从一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照取得 ppid 树与进程组。`identity.ts` 与 `containment.ts` 按 `src/core/platform.ts` 选择实现；围栏算法本身共享在 `containment-core.ts`。
+
 ---
 
 ## 6. 诚实的局限
@@ -108,7 +114,9 @@ Pi Durable 的持久性是**记录**的持久性。它的执行抽象是环境�
 - **终端视口不是日志。** 终端显示的内容包含覆盖与光标寻址。它不是字节流的证据。
 - **上限是同一策略覆盖两种绑定。** `pipe` 执行在 `PI_ASYNC_SHELL_MAX_LOG_BYTES` 停止记录并继续排空管道。`pty` 录制在同一个上限停止增长，因为有界写者位于 `script(1)` 与文件之间并持续读取。两种情况都不会杀死进程；`util-linux` 自带、会杀死进程的 `--output-limit` 已被否决（ADR 0007）。
 - **等待受宿主限制。** `shell_await` 不能超过 50000 ms。工具调用无法挂起。更长的等待靠结束轮次，而不是增大 `waitMs`。驻留会话挂起直到完成；单次宿主在 `agent_before_settle` 等待仍存活、未就绪且同时启用通知与触发的 `session` 执行，然后投递记录并继续运行。已就绪与不唤醒 Agent 的工作仍由最终关闭回收；必须活过该退出的工作属于 `workspace`。
-- **运行时仅 Linux。** 进程身份、遏制与 PTY 配方依赖 procfs、进程组与 `script(1)`。非 Linux 平台以显式错误失败，而不是返回空进程树。
+- **平台支持按能力选择。** Linux 使用 procfs；macOS 使用 `sysctl` 与 `ps`。两者都提供 `(boot_id, pid, start)` 身份、进程组信号，以及标签／ppid／进程组围栏。Windows 不受支持，会以显式错误失败，而不是返回空进程树。
+- **macOS 启动时间只有一秒精度。** `lstart` 没有亚秒字段。因此同一秒内复用的 pid 可能看起来仍是同一个进程，而 Linux 时钟滴答能把两者分开。boot id 仍然能区分重启。
+- **`pty` 在本版本仅限 Linux。** 包装器依赖 util-linux 的 `script(1)` 参数。macOS 的 `pty` 等待 `node-pty` RFC；`pipe` 是受支持的 macOS 绑定。
 
 ---
 

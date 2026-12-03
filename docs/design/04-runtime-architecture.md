@@ -5,6 +5,11 @@ tracks:
   - src/core/spawn.ts
   - src/core/pipe-supervisor.mjs
   - src/core/registry.ts
+  - src/core/platform.ts
+  - src/core/linux.ts
+  - src/core/darwin.ts
+  - src/core/identity.ts
+  - src/core/containment.ts
 ---
 
 # 04. Runtime Architecture
@@ -18,6 +23,8 @@ Two bindings, two spawn recipes, one registry. A binding plus a scope is what th
 Every execution's output is file-backed from the moment it starts. A `pipe` execution runs under a detached pipe supervisor. The supervisor owns the child's stdout and stderr pipes and writes the log files. A `pty` execution runs under a detached wrapper. The wrapper owns the PTY through `script(1)` and writes the recording to the same directory. Pi stays outside the data path for both bindings. The only scope-dependent part is an fd 3 owner watch. Promotion releases that watch.
 
 The registry, the spawn recipes, containment, cancellation and log management form the core. The core knows nothing about Pi's messaging. A settle produces an event. The extension layer decides whether to deliver it as a follow-up message, as a TUI notification, or not at all. That separation buys testability, not host portability. `pi-coding-agent` is the only target. `05-durability-and-containment.md` explains what was read from elsewhere and what was left there.
+
+Platform support is a capability layer, not one OS check. `src/core/platform.ts` reports `procfs`, `signals`, `pty` and the other values the runtime branches on. `src/core/linux.ts` implements identity and containment through procfs. `src/core/darwin.ts` implements the same contract through `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` for environment tags. `identity.ts` and `containment.ts` are portable facades over the selected implementation. The `pty` binding stays Linux-only until the `node-pty` RFC is accepted; `pipe` runs on both platforms.
 
 ```
 registry (handles, scopes, waiters, completion log)
@@ -56,7 +63,7 @@ spawn(process.execPath, [
 })
 ```
 
-Before the supervisor spawns the command, it writes `pid.json` with its own pid, pgid and start time. It then spawns the command:
+Before the supervisor spawns the command, it writes `pid.json` with its own pid, pgid and start time. The write goes through the shared platform identity module; the shell no longer reads `/proc/<pid>/stat`. It then spawns the command:
 
 ```js
 const child = spawn(shell, ["-c", command], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -76,7 +83,7 @@ One recipe for both scopes. The wrapper is spawned detached and holds no descrip
 #!/bin/sh
 # $1 = exec dir, $2 = 1 when the owner must not be outlived
 d=$1; watch=$2
-# identity: pid.json (pid, pgid, start time), write-temp-then-rename
+# pid.json is written by the Node identity helper before the command
 fifo="$d/stdin.fifo"
 rm -f "$fifo"
 mkfifo "$fifo" || exit 1
@@ -171,7 +178,7 @@ Layout under `.pi/async-shell/{sessions/<sessionId>-<pid>|workspace}/<id>/`:
 | `combined.log` | supervisor (pipe) or the bounded recording writer (pty) | arrival-ordered stream / terminal recording |
 | `ptyView.log` | symlink to `combined.log` (pty only) | recording replayed as a screen |
 | `pty-size` | registry (pty only) | rows and columns given to the PTY |
-| `pid.json` | supervisor or wrapper | pid, pgid, start time, written before the command |
+| `pid.json` | pipe supervisor (pipe) or Node spawn path (pty) | pid, pgid, start time, written before the command |
 | `exit.json` | supervisor or wrapper | exit code, signal, end time |
 | `completion.json` | registry | the durable completion record |
 | `log-cap.json` | supervisor or recording writer | the cap was reached |
@@ -228,7 +235,7 @@ On `session_shutdown(reason: quit|new|resume|fork)` the runtime leaves workspace
 | No `exit.json`, liveness unprovable | `lost` |
 | More than five adoption attempts | `lost` with a restart-limit diagnostic |
 
-Liveness identity is `(boot_id, pid, starttime)`. A bare pid is insufficient. After a reboot the kernel reuses the number space. Adopting a stranger's process to report its exit code is worse than reporting `lost`. `starttime` comes from `/proc/<pid>/stat` field 22. It is stable for the lifetime of the process.
+Liveness identity is `(boot_id, pid, starttime)`. A bare pid is insufficient. After a reboot the kernel reuses the number space. Adopting a stranger's process to report its exit code is worse than reporting `lost`. On Linux `starttime` comes from `/proc/<pid>/stat` field 22, and the boot id comes from `/proc/sys/kernel/random/boot_id`. On macOS the boot id comes from `sysctl -n kern.boottime`, and `starttime` is the `lstart` value in the `ps` snapshot. Linux start times are clock ticks; macOS start times are seconds, so macOS identity has a one-second precision limit. Both are stable for the lifetime of the process.
 
 For any `workspace` execution, the child holding the log fd corroborates liveness as well. If the file's size or mtime advances over a 120 ms sample, the writer is alive, even when `/proc` is unreadable. A `pty` execution that is merely idle — waiting at a prompt — is alive by identity and quiet in the log. The runtime therefore checks identity first.
 

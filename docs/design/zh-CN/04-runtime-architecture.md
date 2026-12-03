@@ -5,6 +5,11 @@ tracks:
   - src/core/spawn.ts
   - src/core/pipe-supervisor.mjs
   - src/core/registry.ts
+  - src/core/platform.ts
+  - src/core/linux.ts
+  - src/core/darwin.ts
+  - src/core/identity.ts
+  - src/core/containment.ts
 ---
 
 # 04. 运行时架构
@@ -18,6 +23,8 @@ tracks:
 每次执行的输出从启动那一刻起就绑定到文件。`pipe` 执行运行在脱离的管道监督器之下。监督器持有子进程的 stdout 与 stderr 管道，并写出日志文件。`pty` 执行运行在脱离的包装器之下。包装器通过 `script(1)` 持有 PTY，并把录制写进同一目录。两种绑定下 Pi 都留在数据路径之外。唯一随作用域变化的部分是 fd 3 所有者监视。提升会释放该监视。
 
 注册表、spawn 配方、遏制、取消与日志管理构成核心。核心对 Pi 的消息机制一无所知。落定产生事件。扩展层决定把它作为后续消息投递、作为 TUI 通知，还是完全不投递。这种分离买到的是可测试性，不是宿主可移植性。`pi-coding-agent` 是唯一目标。`05-durability-and-containment.md` 说明了从哪里读过什么、又留在了哪里。
+
+平台支持是一层能力，而不是一次操作系统判断。`src/core/platform.ts` 报告 `procfs`、`signals`、`pty` 与运行时分支所用的其他值。`src/core/linux.ts` 通过 procfs 实现身份与遏制。`src/core/darwin.ts` 通过 `sysctl -n kern.boottime`、一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照，以及用于环境标签的 `ps -E` 实现同一份契约。`identity.ts` 与 `containment.ts` 是所选实现之上的可移植门面。`pty` 绑定在 `node-pty` RFC 被接受前仍仅限 Linux；`pipe` 在两个平台上都能运行。
 
 ```
 registry（句柄、作用域、等待者、完成记录）
@@ -56,7 +63,7 @@ spawn(process.execPath, [
 })
 ```
 
-在启动命令之前，监督器先写出自己的 `pid.json`（pid、pgid、启动时间）。然后它启动命令：
+在启动命令之前，监督器先写出自己的 `pid.json`（pid、pgid、启动时间）。这次写入经过共享的平台身份模块；shell 不再读取 `/proc/<pid>/stat`。然后它启动命令：
 
 ```js
 const child = spawn(shell, ["-c", command], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -76,7 +83,7 @@ fd 3 监视是两个作用域唯一的区别。`session` 执行拿到一根来�
 #!/bin/sh
 # $1 = 执行目录，$2 = 1 表示所有者不得被活过
 d=$1; watch=$2
-# 身份：pid.json（pid、pgid、启动时间），写临时文件再改名
+# pid.json 由 Node 身份辅助程序在命令前写出
 fifo="$d/stdin.fifo"
 rm -f "$fifo"
 mkfifo "$fifo" || exit 1
@@ -171,7 +178,7 @@ verify:    集合为空
 | `combined.log` | 监督器（pipe）或有界录制写者（pty） | 按到达顺序的流／终端录制 |
 | `ptyView.log` | 指向 `combined.log` 的链接（仅 pty） | 重放为屏幕的录制 |
 | `pty-size` | 注册表（仅 pty） | 给 PTY 的行列数 |
-| `pid.json` | 监督器或包装器 | pid、pgid、启动时间，在命令之前写出 |
+| `pid.json` | 管道监督器（pipe）或 Node 启动路径（pty） | pid、pgid、启动时间，在命令之前写出 |
 | `exit.json` | 监督器或包装器 | 退出码、信号、结束时间 |
 | `completion.json` | 注册表 | 持久完成记录 |
 | `log-cap.json` | 监督器或录制写者 | 已到达上限 |
@@ -228,7 +235,7 @@ verify:    集合为空
 | 没有 `exit.json`，存活无法证明 | `lost` |
 | 认领尝试超过五次 | `lost`，附重启上限诊断 |
 
-存活身份是 `(boot_id, pid, starttime)`。裸 pid 不够。重启后内核复用号段。认领一个陌生进程来报告它的退出码，比报告 `lost` 更糟。`starttime` 来自 `/proc/<pid>/stat` 第 22 字段。它在进程生命周期内稳定。
+存活身份是 `(boot_id, pid, starttime)`。裸 pid 不够。重启后内核复用号段。认领一个陌生进程来报告它的退出码，比报告 `lost` 更糟。Linux 上 `starttime` 来自 `/proc/<pid>/stat` 第 22 字段，boot id 来自 `/proc/sys/kernel/random/boot_id`。macOS 上 boot id 来自 `sysctl -n kern.boottime`，`starttime` 是 `ps` 快照里的 `lstart` 值。Linux 启动时间是时钟滴答；macOS 启动时间是秒，所以 macOS 身份有一秒精度限制。两者都在进程生命周期内稳定。
 
 对任何 `workspace` 执行，持有日志 fd 的子进程也会佐证存活。如果文件大小或 mtime 在 120 ms 采样内推进，写者就活着，即使 `/proc` 不可读。仅仅空闲——停在提示符——的 `pty` 执行按身份是活的，日志是安静的。所以运行时先检查身份。
 

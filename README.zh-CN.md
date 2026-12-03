@@ -8,7 +8,7 @@ Pi 的受监督异步、后台与交互式 Shell 执行扩展。启动开发服�
 
 [English](README.md)
 
-状态：beta · 0.x，API 可能随次版本变动 · 目前仅支持 Linux。
+状态：beta · 0.x，API 可能随次版本变动 · 支持 Linux 与 macOS · 暂不支持 Windows。
 
 ## 为什么用 `scope` × `binding` 解构“后台任务”？
 
@@ -40,7 +40,7 @@ Pi 内置的 `bash` 工具会一直阻塞到进程退出，无法驱动常驻开
 
 ## 安装与 30 秒极速试用
 
-环境要求：Linux、Node.js 22.19 或更高版本、Pi。PTY 命令还依赖系统自带的 `script(1)`、`mkfifo(1)` 和 `stty(1)`。
+环境要求：Linux 或 macOS、Node.js 22.19 或更高版本、Pi。PTY 命令还依赖系统自带的 `script(1)`、`mkfifo(1)` 和 `stty(1)`，本版本仅支持 Linux；macOS 上的 `node-pty` 后端设计见 `docs/rfcs/0002-node-pty-pty-backend.md`，当前支持 `pipe` 绑定。
 
 ```sh
 pi -e npm:pi-async-shell         # 单次会话免安装试用（试一试总没坏处 XD）

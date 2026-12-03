@@ -3,8 +3,12 @@ kind: empirical
 applies_to: 0.2.7
 tracks:
   - src/core/containment.ts
+  - src/core/containment-core.ts
   - src/core/identity.ts
   - src/core/workspace-lock.ts
+  - src/core/platform.ts
+  - src/core/linux.ts
+  - src/core/darwin.ts
 ---
 
 # 05. What Pi Durable Suggests, Translated
@@ -96,6 +100,8 @@ The test exists because a process group is escapable. `setsid(2)` creates a new 
 
 Adopted: group **and** tag, not either. The group is the cheap graceful path. It is the only path where `environ` is unreadable. The tag is the containment guarantee. Cancel and timeout trigger fencing at every scope. Owner exit triggers it only for `session`, because a `workspace` handle has no owner watch. That mechanism makes `session` leak-free and leaves `workspace` adoptable.
 
+The three views are platform implementations behind one contract. `src/core/linux.ts` reads `/proc/*/environ`, `/proc/<pid>/stat` and the procfs process table. `src/core/darwin.ts` reads environment tags through `ps -E`, and takes the ppid tree and process groups from one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot. `identity.ts` and `containment.ts` select the implementation from `src/core/platform.ts`; the fence algorithm itself is shared in `containment-core.ts`.
+
 ---
 
 ## 6. Honest Limits
@@ -108,7 +114,9 @@ Adopted: group **and** tag, not either. The group is the cheap graceful path. It
 - **A terminal viewport is not a log.** What a terminal displayed includes overwrites and cursor addressing. It is not evidence of the byte stream.
 - **The cap is one policy on two bindings.** A `pipe` execution stops recording at `PI_ASYNC_SHELL_MAX_LOG_BYTES` and keeps draining its pipes. A `pty` recording stops growing at the same cap because a bounded writer sits between `script(1)` and the file, and that writer keeps reading. Nothing kills the process in either case, and `util-linux`'s own `--output-limit`, which would, was rejected (ADR 0007).
 - **The wait is bounded by the host.** `shell_await` cannot exceed 50000 ms. A tool call cannot be suspended. A longer wait ends the turn rather than increasing `waitMs`. A resident session parks until completion. A single-shot host holds `agent_before_settle` for live, unready `session` executions with notification and triggering enabled, then delivers their records and continues. Ready and non-waking work remains subject to final shutdown; work that must outlive that exit belongs to `workspace`.
-- **The runtime is Linux-only.** Process identity, containment and the PTY recipe depend on procfs, process groups and `script(1)`. A non-Linux platform fails with an explicit error instead of returning an empty process tree.
+- **Platform support is capability-based.** Linux uses procfs; macOS uses `sysctl` and `ps`. Both provide `(boot_id, pid, start)` identity, process-group signals, and the tag/ppid/group fence. Windows is unsupported and fails with an explicit error instead of returning an empty process tree.
+- **macOS start time has one-second precision.** `lstart` has no sub-second field. A pid reused within the same second can therefore look like the same process, where Linux clock ticks would separate it. The boot id still separates a reboot.
+- **`pty` is Linux-only in this release.** The wrapper depends on util-linux `script(1)` flags. macOS `pty` waits for the `node-pty` RFC; `pipe` is the supported macOS binding.
 
 ---
 

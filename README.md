@@ -8,7 +8,7 @@ Supervised async, background, and interactive shell executions for Pi. Start a d
 
 [中文说明](README.zh-CN.md)
 
-Status: beta · 0.x, so the API can change in a minor release · Linux only for now.
+Status: beta · 0.x, so the API can change in a minor release · Linux and macOS · Windows not yet supported.
 
 ## Why `scope` × `binding` instead of "background"?
 
@@ -40,7 +40,7 @@ See [bench/REPORT.md](bench/REPORT.md) for the full reproduction methodology, pe
 
 ## Install & try in 30 seconds
 
-Requirements: Linux, Node.js 22.19 or later, and Pi. PTY commands also use `script(1)`, `mkfifo(1)`, and `stty(1)`.
+Requirements: Linux or macOS, Node.js 22.19 or later, and Pi. PTY commands also use `script(1)`, `mkfifo(1)`, and `stty(1)`, and are Linux-only in this release; macOS supports the `pipe` binding while the `node-pty` backend is designed in `docs/rfcs/0002-node-pty-pty-backend.md`.
 
 ```sh
 pi -e npm:pi-async-shell         # try in a single session (trying it never hurts XD)

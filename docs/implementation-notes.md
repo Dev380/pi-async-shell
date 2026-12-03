@@ -9,6 +9,12 @@ tracks:
   - src/core/utf8.ts
   - src/core/pattern.ts
   - src/core/spawn.ts
+  - src/core/platform.ts
+  - src/core/linux.ts
+  - src/core/darwin.ts
+  - src/core/containment.ts
+  - src/core/containment-core.ts
+  - src/core/identity.ts
   - src/core/paths.ts
   - src/presentation.ts
   - src/extension.ts
@@ -40,6 +46,7 @@ This document records what the code does and the decisions that are easy to get 
 | 0.2.0 — universal pipe supervisor, lossless promotion, Linux/procfs guards, credential filter, ready marker, partial-line patterns | Implemented |
 | Unreleased — deterministic friction observer, deferred opt-in, zero-payload card, `gh` delivery, `/async-shell-feedback` | Implemented |
 | Unreleased — incident-anchored cards, recovery-aware fallback, failure classification, wait facts in a trace | Implemented |
+| Unreleased — macOS support through capability-selected identity and containment, Node-written pid.json, portable timestamps | Implemented |
 
 Layout:
 
@@ -49,6 +56,7 @@ src/presentation.ts         every string a person or a model reads back, types o
 src/core/registry.ts        handles, scopes, waiters, completion, cancel ladder, adoption, GC
 src/core/spawn.ts           the two spawn recipes, the PTY wrapper, environment filtering
 src/core/pipe-supervisor.mjs detached pipe owner: file logs, cap, fd 3 watch, exit record
+src/core/pid-json.mjs       pty wrapper identity writer through the shared platform module
 src/core/recording-writer.mjs bounded pty recording: drain, append to the cap, drop the rest
 src/core/records.ts         atomic JSON, log deltas, the stdin FIFO, a replay key's file name
 src/core/log-manager.ts     durable output, sparse line index, drain-not-kill cap, read modes
@@ -56,8 +64,12 @@ src/core/utf8.ts            where a byte window may end
 src/core/keys.ts            key names to the bytes a terminal would have sent
 src/core/pattern.ts         the bounded pattern compiler shared by grep and await
 src/core/screen.ts          terminal replay: escape parsing, cursor addressing, viewport
-src/core/containment.ts     tag + identity + group fence, group signalling, absence verification
-src/core/identity.ts        boot id, /proc/<pid>/stat field 22, descendant walk, tag and group scans
+src/core/platform.ts        capability values (procfs, signals, pty) and assertSupported
+src/core/linux.ts           procfs identity and containment implementation
+src/core/darwin.ts          sysctl/ps identity and containment implementation
+src/core/containment.ts     portable facade over the selected platform fence
+src/core/containment-core.ts shared tag + identity + group fence algorithm
+src/core/identity.ts        portable facade over the selected platform identity
 src/core/shell-policy.ts    /bin/bash then /bin/sh, PI_ASYNC_SHELL override, prompt line
 src/core/readiness.ts       the $PI_ASYNC_SHELL_EXEC_DIR/ready marker
 src/core/paths.ts           registry layout, .gitignore, garbage collection
@@ -103,7 +115,7 @@ Contract-to-evidence map:
 | `/reload` handoff | `reload.test.ts` ("a claimed registry keeps its live handles across the reload"), `extension-e2e.test.ts` ("/reload hands live handles to the new activation") |
 | Session isolation | `extension-e2e.test.ts` ("a disposed session cannot deliver completions into its replacement") |
 | GC safety | `maintenance.test.ts` ("GC removes expired terminal history but never running or current-session records", "GC count eviction keeps the newest terminal records and observes a grace period", "registry initialization creates a non-destructive gitignore") |
-| Shell policy, credential filter, Linux guard | `maintenance.test.ts` ("the default command shell is bash, not the ambient non-POSIX login shell", "sensitive ambient variables are filtered and explicit env values win", "non-Linux platforms fail clearly instead of returning an empty process tree") |
+| Shell policy, credential filter, platform capabilities | `maintenance.test.ts` ("the default command shell is bash, not the ambient non-POSIX login shell", "sensitive ambient variables are filtered and explicit env values win", "platform capabilities select the supported implementation"), `platform.test.ts` ("darwin boot id parses sysctl kern.boottime", "darwin process table parses one ps snapshot") |
 | Log reads | `log-manager.test.ts` (index and rebuild, head, tail, offset by line and byte, disjoint grep, maxBytes, ANSI, UTF-8 paging, screen reads, empty log) |
 
 ---
@@ -356,7 +368,9 @@ one count", "a renamed file keeps one history under the name it carries today",
 
 ## 4. Known limits of 0.2.0
 
-- **Linux only.** Process identity, containment, the PTY recipe and the pipe supervisor's `/proc/self/stat` read are load-bearing. On a non-Linux platform the runtime fails with an explicit error. When procfs is unreadable, it fails the same way rather than returning an empty process tree.
+- **Platform support is selected by capability.** `src/core/platform.ts` reports `procfs`, `signals`, `pty` and the other values the runtime branches on. Linux implements identity and containment through procfs. macOS implements the same contract through `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` for environment tags. Windows is unsupported and fails with an explicit error instead of returning an empty process tree. An unreadable procfs on Linux fails the same way.
+- **macOS process start times have one-second precision.** `lstart` has no sub-second field, so `start` is seconds since the epoch rather than clock ticks. Two processes that reuse one pid within the same second can be indistinguishable to the identity check. The boot id still separates a reboot, and the `since` bound still rejects a process group that predates the execution.
+- **`pty` is Linux-only in this release.** The `script(1)` wrapper uses util-linux flags, and macOS ships a different `script`. `spawnPty` refuses with a capability error on macOS, where `binding: "pipe"` is the supported path. Replacing the wrapper with `node-pty` is proposed in `docs/rfcs/0002-node-pty-pty-backend.md`.
 - **The writer lock is advisory.** The lock uses `O_EXCL` plus a liveness check on the holder's identity. A process that ignores the lock can still write.
 - **`pty` has no separate stderr.** A PTY is one stream. `stderr.log` stays empty, and `shell_read` says so.
 - **A `pty`'s `combined.log` is the terminal recording.** The child owns a real PTY. The file therefore carries CRLF and echoed input rather than the child's raw bytes. Reads normalize CRLF. `stripAnsi: false` returns the recording verbatim.
