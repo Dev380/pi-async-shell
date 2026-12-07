@@ -4,6 +4,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-07
+
 ### Added
 
 - macOS support through a capability layer. `src/core/platform.ts` reports `procfs`, `signals`, `pty` and the other values the runtime branches on, and `assertSupported` replaces the single Linux check. Linux keeps the procfs implementation in `src/core/linux.ts`; macOS implements the same identity and containment contract in `src/core/darwin.ts` with `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` environment tags. `identity.ts` and `containment.ts` are portable facades over the selected implementation, and `containment-core.ts` holds the shared fence algorithm.
@@ -265,7 +267,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.7...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.8...HEAD
+[0.2.8]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.8
 [0.2.7]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.7
 [0.2.6]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.6
 [0.2.5]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.5
