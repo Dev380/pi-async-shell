@@ -15,6 +15,8 @@ tracks:
 
 这种拆分保护日常提示词预算，也让贡献者指南有一个明确的归属。
 
+`async-shell-maintainer` 设置了 `disable-model-invocation: true`，因此需要通过 `/skill:async-shell-maintainer` 显式加载；`async-shell` 仍可自动发现。
+
 此边界约束 skill 正文。公开工具 schema 和结果字段仍由执行契约管理。
 
 ## 2. 按任务所有权路由

@@ -44,6 +44,8 @@ starting -> running -> { completed | failed | cancelled | timed-out | lost }
 
 ## 3. 契约
 
+工具声明承载调用事实、默认值和截断上限。分布在五个工具上的六条路由提示准则只覆盖加载 `skills/async-shell/SKILL.md` 之前必须做出的决定；工作流细节留在该 skill 中（`06-skill-boundaries.md` §3）。
+
 ### 3.1 `shell_start`
 
 它接纳一次执行并返回句柄。它只等成功接纳：进程已启动，元数据已写入。它唯一可能增加的等待有界且可关闭：`inlineSettleMs`。

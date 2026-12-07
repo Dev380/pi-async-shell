@@ -37,6 +37,8 @@ test("daily and maintainer skills have disjoint routing and ownership", () => {
   }
   assert.doesNotMatch(frontmatter(dailyPath).description, /pi-async-shell extension itself/);
   assert.match(frontmatter(maintainerPath).description, /pi-async-shell extension itself/);
+  assert.equal(frontmatter(dailyPath)["disable-model-invocation"], undefined);
+  assert.equal(frontmatter(maintainerPath)["disable-model-invocation"], "true");
   assert.match(daily, /## Start a server and run dependent tests/);
   assert.ok(daily.includes('command: "pnpm test"'), "consumer test workflows stay in the daily skill");
   assert.match(maintainer, /ordinary project builds and tests with the async-shell skill/);

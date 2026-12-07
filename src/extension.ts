@@ -600,29 +600,24 @@ function surfaceWorkspaceCompletions(registry: ShellRegistry): void {
 
 // ------------------------------------------------------------------------ tools
 
-const promptSnippet =
-  "Start, await, read, promote, send to, cancel, or inspect asynchronous shell executions";
+const promptSnippet = "Run and supervise asynchronous shell executions";
 
 const toolPromptGuidelines = {
   shell_start: [
-    "Use shell_start for slow commands, parallel commands, durable logs, or work that outlives the turn. Keep bash for commands that finish within two seconds and need no log.",
-    "Use shell_read instead of tail, head, grep, or wc output pipes. Output pipes can truncate the durable log or replace the exit status.",
-    "Pass cwd instead of prefixing the command with cd.",
-    "When a later action needs an external state change, start one command that exits on that change. Set timeoutSeconds on that command. When no later action needs the new state, report the verified result and stop.",
+    "Use shell_start for slow, parallel, or outliving work; keep bash for commands that finish in two seconds and need no log.",
+    "Use shell_read instead of tail, head, grep, or wc pipes; they can truncate logs or replace exit status.",
   ],
   shell_await: [
-    "Finish independent work before waiting. Use at most one long wait in each codemode script. Reserve time within the 60-second script budget. After a wait expires, follow its note. When completion can resume the work, end the turn instead of waiting again.",
-    "Wait only for an outcome that a later action uses. Otherwise, report the verified result and stop.",
+    "Use at most one long wait in each codemode script; end the turn when completion can resume the work. Wait only for an outcome a later action uses.",
   ],
   shell_read: [
-    "Use grep to locate output. Use offset to page through results. Read only the slices needed for the next action.",
-    "When inspecting an interactive terminal, use ptyView after sending input.",
+    "Use grep to locate output and offset to page; read only the slice the next action needs.",
   ],
   shell_cancel: [
-    "Use shell_cancel only to stop work. Cancellation leaves filesystem and external side effects in place.",
+    "Use it only to stop work; it leaves filesystem and external side effects in place.",
   ],
   shell_status: [
-    "Use shell_status once for each deliberate inspection. Use shell_await instead of status polling. When completion delivery is pending, end the turn.",
+    "Inspect once. Use shell_await instead of status polling.",
   ],
 };
 
@@ -760,7 +755,7 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
     parameters: Type.Object({
       command: Type.String({
         description:
-          "Shell command to run. Bash-like shells apply pipefail to pipelines. The POSIX fallback records last-command in exitSource.",
+          "Bash-like shells apply pipefail; POSIX fallback records last-command in exitSource.",
       }),
       name: Type.Optional(Type.String({ description: "Label for the dock and handle list. Use 2-6 words." })),
       cwd: Type.Optional(
@@ -775,50 +770,50 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       scope: Type.Optional(
         stringEnum(["session", "workspace"] as const, {
           description:
-            "Scope selects ownership and lifetime. Session scope, the default, ties cleanup to the Pi session. Workspace scope survives Pi restarts. In print/JSON mode, both notifyOnCompletion and triggerOnCompletion must be true for live unready session work to hold settlement. Readiness releases this hold.",
+            "Session default ends with Pi; workspace survives restarts. In print/JSON mode, unready session work with both completion flags holds settlement until exit or readiness.",
         }),
       ),
       binding: Type.Optional(
         stringEnum(["pipe", "pty"] as const, {
           description:
-            "Select I/O topology. The pipe default captures stdout and stderr separately. Use pty for terminal interaction through shell_send and ptyView.",
+            "pipe default captures stdout and stderr separately; pty enables terminal interaction via shell_send and ptyView.",
         }),
       ),
       timeoutSeconds: Type.Optional(
         Type.Number({
           minimum: 0,
           description:
-            "Cancel through the graceful ladder after this many seconds. Report the outcome as timed-out rather than failed.",
+            "Cancel by graceful ladder after this many seconds; report timed-out, not failed.",
         }),
       ),
       notifyOnCompletion: Type.Optional(
         Type.Boolean({
           description:
-            "When the execution settles, deliver a completion message. The default is true for session scope and false for workspace scope.",
+            "Deliver completion on settle. Default true for session, false for workspace.",
         }),
       ),
       triggerOnCompletion: Type.Optional(
         Type.Boolean({
           description:
-            "Allow completion messages to resume an idle turn. The default is true. A false value reports completions without waking the agent.",
+            "Allow completion to resume an idle turn. Default true; false only reports it.",
         }),
       ),
       delivery: Type.Optional(
         stringEnum(["steer", "settle"] as const, {
           description:
-            "Select completion timing for a running agent. The steer default delivers before the next LLM call. The settle value holds completion until the run settles.",
+            "The steer default delivers before the next LLM call; settle holds completion until the run settles.",
         }),
       ),
       request: Type.Optional(
         Type.String({
           description:
-            "Replay key for this call. When the key repeats, return the first handle without running another command. Use letters, digits, dot, dash, or underscore.",
+            "Replay key; repeats return the first handle without rerunning the command.",
         }),
       ),
       inlineSettleMs: Type.Optional(
         Type.Number({
           minimum: 0,
-          description: `Hold this call open for a settle up to this duration. The default is ${DEFAULT_INLINE_SETTLE_MS}. Zero returns the handle immediately. The tool clamps values above ${MAX_INLINE_SETTLE_MS} to ${MAX_INLINE_SETTLE_MS} and adds a note.`,
+          description: `Inline settle window (ms). Default ${DEFAULT_INLINE_SETTLE_MS}; 0 returns immediately; above ${MAX_INLINE_SETTLE_MS} clamps to ${MAX_INLINE_SETTLE_MS} with a note.`,
         }),
       ),
     }),
@@ -892,27 +887,27 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
               stream: Type.Optional(
                 stringEnum(["combined", "stdout", "stderr", "ptyView"] as const, {
                   description:
-                    "Select the output stream to match. The combined default includes both pipe streams. A pty records one stream, so every value reads its recording.",
+                    "The combined default includes both pipe streams. A pty records one stream, so every value reads its recording.",
                 }),
               ),
               since: Type.Optional(
                 Type.Union([Type.Number(), Type.Literal("now")], {
                   description:
-                    "Select the first byte to match. The default is zero. The now value starts at the current end of the stream.",
+                    "First byte to match. Default 0; now starts at the current end of the stream.",
                 }),
               ),
             }),
           ],
           {
             description:
-              "Select the condition that ends the wait. The exit default waits for settlement. The ready value waits for the $PI_ASYNC_SHELL_EXEC_DIR/ready marker without ending the execution. The pattern value waits for a matching output line. A pty records one stream. Reads and waits map stderr to combined.",
+              "exit (default) waits for settlement; ready for $PI_ASYNC_SHELL_EXEC_DIR/ready; pattern for a matching output line. pty records one stream; stderr maps to combined.",
           },
         ),
       ),
       waitMs: Type.Optional(
         Type.Number({
           minimum: 0,
-          description: `The default is ${DEFAULT_WAIT_MS}. The tool clamps values above ${MAX_WAIT_MS} to ${MAX_WAIT_MS} and adds a note.`,
+          description: `Default ${DEFAULT_WAIT_MS}; clamp at ${MAX_WAIT_MS} with a note.`,
         }),
       ),
       includeOutputPreview: Type.Optional(
@@ -1011,20 +1006,20 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       stream: Type.Optional(
         stringEnum(["combined", "stdout", "stderr", "ptyView"] as const, {
           description:
-            "The combined default reads the byte stream. The stdout and stderr values select pipe streams. The ptyView value reads the rendered terminal viewport rather than scrollback.",
+            "combined default reads bytes; ptyView reads the rendered viewport, not scrollback.",
         }),
       ),
       mode: Type.Optional(
         stringEnum(["tail", "head", "offset", "grep", "all"] as const, {
           description:
-            "tail is the default. offset pages from lineOffset or byteOffset, grep filters by pattern, and all is a bounded head read: on a byte stream its note names the next page, and on ptyView it returns the viewport, which has no page to continue.",
+            "tail is the default; offset pages by lineOffset or byteOffset; grep filters by pattern; all is a bounded head read.",
         }),
       ),
       lines: Type.Optional(
         Type.Number({ minimum: 1, maximum: 2000, description: "Lines to return. Default 200, capped at 2000." }),
       ),
       maxBytes: Type.Optional(
-        Type.Number({ minimum: 64, maximum: 51200, description: "Byte budget for the result. Default 16 KiB, capped at 50 KiB." }),
+        Type.Number({ minimum: 64, maximum: 51200, description: "Byte budget. Default 16 KiB; cap 50 KiB." }),
       ),
       lineOffset: Type.Optional(
         Type.Number({ minimum: 1, description: "With mode offset: the 1-based line to start from." }),
@@ -1035,14 +1030,14 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       pattern: Type.Optional(
         Type.String({
           description:
-            "When mode is grep, provide a JavaScript regular expression. The matcher limits length and nested quantifiers because it runs on the main thread.",
+            "JavaScript regex for grep; length and nested quantifiers are limited.",
         }),
       ),
       context: Type.Optional(
-        Type.Number({ minimum: 0, maximum: 20, description: "With mode grep: lines of context around each match. Default 2." }),
+        Type.Number({ minimum: 0, maximum: 20, description: "Lines around each grep match. Default 2." }),
       ),
       stripAnsi: Type.Optional(
-        Type.Boolean({ description: "Strip escape sequences from returned text. The default is true." }),
+        Type.Boolean({ description: "Strip escape sequences. Default true." }),
       ),
     }),
     outputSchema: readResultSchema,
@@ -1076,7 +1071,7 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       to: Type.Optional(
         stringEnum(["workspace"] as const, {
           description:
-            "Omit this value. Promotion only widens ownership to workspace. Session executions already have the narrower scope. Workspace executions reject narrowing.",
+            "Omit for workspace. Promotion only widens ownership; narrowing is rejected.",
         }),
       ),
       adopterNotification: Type.Optional(
@@ -1106,7 +1101,7 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       keys: Type.Optional(
         Type.Array(Type.String(), {
           description:
-            "Key chords: Enter, Tab, Escape, Backspace, Delete, Insert, arrows, Home, End, PageUp, PageDown, F1-F12, and Ctrl+<letter> in any case or separator. An unknown name is an error, not literal text.",
+            "Enter/Tab/Escape, Backspace/Delete/Insert, arrows, Home/End, PageUp/PageDown, F1-F12, Ctrl+<letter>. Unknown names fail.",
         }),
       ),
       settleMs: Type.Optional(
@@ -1119,7 +1114,7 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       request: Type.Optional(
         Type.String({
           description:
-            "Replay key for this call. A second shell_send with the same key writes nothing. Independent of shell_start request keys.",
+            "Replay key; repeats write nothing.",
         }),
       ),
     }),
@@ -1157,7 +1152,7 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       ladder: Type.Optional(
         stringEnum(["graceful", "force"] as const, {
           description:
-            "The graceful default sends the user's interrupt or SIGTERM to the group. It waits graceMs before escalating. The force value starts at SIGKILL.",
+            "The graceful default sends ^C to a pty or SIGTERM to the group, waits graceMs, then escalates; force starts at SIGKILL.",
         }),
       ),
       graceMs: Type.Optional(

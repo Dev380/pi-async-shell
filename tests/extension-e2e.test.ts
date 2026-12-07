@@ -311,17 +311,29 @@ test("a real Pi session drives the seven shell tools end to end", { timeout: 120
       visit(schema);
       return descriptions;
     };
+    const schemaText = new Map(
+      shellTools.map((name) => [name, schemaDescriptions(harness.toolSchema(name))]),
+    );
     const modelFacingText = shellTools
       .flatMap((name) => [
         definitions.get(name)?.description ?? "",
         ...(guidelines.get(name) ?? []),
-        ...schemaDescriptions(harness.toolSchema(name)),
+        ...(schemaText.get(name) ?? []),
       ])
       .join("\n");
     assert.doesNotMatch(modelFacingText, /agent_before_settle|session_shutdown/);
     assert.ok(
-      modelFacingText.length < 8000,
+      modelFacingText.length <= 5000,
       `model-facing tool text exceeds its character budget: ${modelFacingText.length}`,
+    );
+    const maxSchemaDescription = Math.max(
+      ...shellTools.map((name) =>
+        (schemaText.get(name) ?? []).reduce((total, text) => total + text.length, 0),
+      ),
+    );
+    assert.ok(
+      maxSchemaDescription <= 1300,
+      `per-tool schema descriptions exceed their character budget: ${maxSchemaDescription}`,
     );
 
     // Turn 1: start, await, read — the causal barrier pi-background-tasks lacks.

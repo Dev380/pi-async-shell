@@ -44,6 +44,8 @@ starting -> running -> { completed | failed | cancelled | timed-out | lost }
 
 ## 3. Contracts
 
+Tool declarations carry call facts, defaults, and clamps. Six routing guidelines over five tools cover only decisions needed before loading `skills/async-shell/SKILL.md`; workflow detail stays in that skill (`06-skill-boundaries.md` §3).
+
 ### 3.1 `shell_start`
 
 It admits an execution and returns its handle. It waits only for successful admission: the process is spawned and the metadata is written. The one wait it can add is bounded and opt-out: `inlineSettleMs`.

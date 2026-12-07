@@ -99,7 +99,7 @@ shell_send({ id: "sh_repl_id", text: "print(2 + 2)", keys: ["Enter"] })
 shell_read({ id: "sh_repl_id", stream: "ptyView" })
 ```
 
-shell_send accepts only pty bindings. Output patterns can match prompts without trailing newlines.
+shell_send accepts only pty bindings. Output patterns can match prompts without trailing newlines. A replay request key is scoped to its tool: the key that deduplicates a shell_start call does not deduplicate a shell_send, and the reverse holds too.
 
 ## Choose ownership
 

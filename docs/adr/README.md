@@ -50,6 +50,7 @@ A decision is never deleted. Mark it superseded and record what replaced it.
 | [0011](0011-anchor-a-friction-signal-to-its-trace-rows.md) | Anchor a friction signal to the trace rows it came from | Accepted |
 | [0012](0012-spend-the-card-budget-on-evidence-first.md) | Spend the card's budget on evidence before the end of the run | Accepted |
 | [0013](0013-treat-log-growth-as-progress-not-polling.md) | Treat log growth as progress, and qualify the remaining polling signal | Accepted |
+| [0014](0014-budget-the-model-facing-tool-declaration-surface.md) | Budget the model-facing tool declaration surface, and leave result contracts intact | Accepted |
 
 ADR 0001 to 0004 are backfilled. They record decisions the design series already
 carries, written down as decisions so that the design no longer has to explain

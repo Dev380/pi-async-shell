@@ -43,6 +43,8 @@ The host packages are also declared in `peerDependencies` with a `*` range, whic
 | `pnpm cochange` | The change coupling matrix over `src/`: which files changed in the same commit, how often, and whether an import edge explains it. A report, not a gate. `--scope src,tests` for the test coupling, `--threshold 1` to read a pair seen once, `--max-share 1` to keep the whole-tree commits, `--format json` for a tool. |
 | `pnpm link-host` | Mirrors Pi's module store into `./node_modules` for the benchmark. |
 | `pnpm bench` | Regenerates `bench/out/results.json` and `bench/REPORT.md`. |
+| `pnpm surface` | Prints per-tool declaration, prose, guideline, skill and codemode catalogue sizes. `pnpm surface -- --budget 3500` changes the catalogue selection budget. |
+| `pnpm surface:check` | Fails when a prompt-surface ceiling is exceeded or the default 3,000-token catalogue omits a tool. |
 | `pnpm run spec` | Type-checks the Quint model under `spec/` and simulates it: `spec:typecheck` then `spec:run`. `pnpm verify` does not call it. |
 | `pnpm pack --dry-run` | Lists the files the published tarball would contain. |
 | `pnpm run check:docs` | The document contract check. Node only, no binary. |
@@ -53,6 +55,8 @@ The host packages are also declared in `peerDependencies` with a `*` range, whic
 The suite starts real processes and a real Pi SDK session driven by a faux provider. It needs a Linux or macOS machine with a writable `/tmp`; it needs no network access. PTY tests skip on macOS until the `node-pty` backend in `docs/rfcs/0002-node-pty-pty-backend.md` lands.
 
 ## What a change needs
+
+Load the maintainer workflow with `/skill:async-shell-maintainer`; automatic skill discovery intentionally hides it.
 
 - **A test that fails before the change.** The suite asserts on real process behaviour, so a fix without a test is a fix nobody can regress. `tests/helpers.ts` has `tempCwd`, `makeRegistry` and `waitFor`.
 - **The matching mutant, when you move a line it pins.** `scripts/feedback-mutation.mjs` finds each site by exact source text, so a refactor that moves a pinned line turns a passing gate into `ERROR ... expected one mutation site, found 0`. Update the entry in the same commit, and add one when the change introduces a rule the suite should hold.

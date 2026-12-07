@@ -1,6 +1,7 @@
 ---
 name: async-shell-maintainer
 description: Develop, debug, test, document, and release the pi-async-shell extension itself. Use for changes to its source, tools, lifecycle, registry, logs, prompt contracts, skills, or package. Keep ordinary project builds and tests with the async-shell skill.
+disable-model-invocation: true
 ---
 
 # Maintain pi-async-shell

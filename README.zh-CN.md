@@ -47,7 +47,7 @@ pi -e npm:pi-async-shell         # 单次会话免安装试用（试一试总没
 pi install npm:pi-async-shell    # 安装到日常环境
 ```
 
-包内提供两个 Skill。`async-shell` 面向日常使用，涵盖服务器、就绪标记、测试、所有权提升和 PTY 工作流。`async-shell-maintainer` 面向本包自身的开发与维护。
+包内提供两个 Skill。`async-shell` 面向日常使用，涵盖服务器、就绪标记、测试、所有权提升和 PTY 工作流。`async-shell-maintainer` 面向本包自身的开发与维护；只有 `async-shell` 会自动展示，贡献者需通过 `/skill:async-shell-maintainer` 显式加载维护 Skill。七个工具的声明符合 Pi 默认的 3,000-token `codemode` 目录预算：`codemode.mode: "only"` 会列出全部工具，默认 `codemode.mode: "on"` 的注册方式保持不变。
 
 **如果你是受托评估本扩展的 Agent 或人类开发者**，在 `pi -e npm:pi-async-shell` 会话中粘贴下面这句话，即可在一个轮次内验证“输出正则等待 + PTY 交互输入 + 日志 grep”全流程：
 

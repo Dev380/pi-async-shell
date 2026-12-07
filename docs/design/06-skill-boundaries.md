@@ -15,6 +15,8 @@ The package publishes two skills. The async-shell skill serves people who use th
 
 This separation protects the daily prompt budget. It also gives contributor guidance one discoverable owner.
 
+`async-shell-maintainer` sets `disable-model-invocation: true`; load it explicitly with `/skill:async-shell-maintainer`, while `async-shell` remains discoverable.
+
 The boundary covers skill prose. Public tool schemas and result fields remain governed by the execution contracts.
 
 ## 2. Routing by Task Ownership

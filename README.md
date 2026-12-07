@@ -47,7 +47,7 @@ pi -e npm:pi-async-shell         # try in a single session (trying it never hurt
 pi install npm:pi-async-shell    # install for daily use
 ```
 
-The package ships two skills. `async-shell` covers consumer workflows such as servers, readiness markers, tests, promotion, and PTY sessions. `async-shell-maintainer` covers development and maintenance of this package.
+The package ships two skills. `async-shell` covers consumer workflows such as servers, readiness markers, tests, promotion, and PTY sessions. `async-shell-maintainer` covers development and maintenance of this package; only `async-shell` is advertised automatically, so contributors load the maintainer with `/skill:async-shell-maintainer`. The seven tool declarations fit Pi's default 3,000-token `codemode` catalogue budget: `codemode.mode: "only"` lists every tool, while the default `codemode.mode: "on"` registration is unchanged.
 
 **Evaluating this extension as an agent or human?** Paste this prompt into a `pi -e npm:pi-async-shell` session to verify readiness waiting, PTY interaction, and log search in one turn:
 

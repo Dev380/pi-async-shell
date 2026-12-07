@@ -26,6 +26,7 @@ tracks:
   - src/feedback/controller.ts
   - src/feedback/mount.ts
   - src/feedback/version.ts
+  - scripts/prompt-surface.mjs
 ---
 
 # Implementation Notes
@@ -597,3 +598,57 @@ dismissal.
 | Prompting is deferred and interactive-only | `tests/feedback-controller.test.ts` (opt-in, cooldown, headless spool), `tests/feedback-mount.test.ts` (hooks and the command, "an error message in a later text block is still classified") |
 | Delivery degrades without losing the card | `tests/feedback-delivery.test.ts` (the issue, the unlabelled retry, the fallback) |
 | A hand-edited preference or spool is tolerated | `tests/feedback-preferences.test.ts` |
+
+---
+
+## 8. Prompt-surface budget
+
+The seven tools remain active `direct` tools in registration order. Their
+parameter descriptions carry call facts, defaults and clamps; six guidelines
+over five tools carry only pre-call routing decisions. Result schemas are not
+part of the default provider declaration and retain every field. The codemode
+catalogue does render those result types, so its sections are measured rather
+than inferred from provider declarations.
+
+Run `pnpm surface` for the current per-tool table and `pnpm surface:check` to
+enforce the same ceilings as the unit suite:
+
+| Surface | Ceiling |
+|---|---:|
+| Default declarations, guidelines and snippet | 8,300 characters |
+| Codemode `mode: "only"` sections | 11,800 characters |
+| Model-facing prose | 4,700 characters |
+| E2E model-facing text | 5,000 characters |
+| Schema descriptions on any one tool | 1,300 characters |
+| Guidelines | 6 bullets over 5 tools, 620 characters |
+| Visible package skill entries | 440 characters |
+
+The default total sums each JSON tool declaration, its prompt guidelines and
+its snippet, captured with `PI_ASYNC_SHELL=/bin/sh` — the same pin the E2E
+harness uses, so the embedded command line is stable. The codemode total
+follows RFC 0003 Appendix A: render one tool, subtract the empty catalogue, and
+sum those section costs. At the default `inlineBudget: 3000`, all seven names
+must appear. `-- --budget 3500` selects a different budget for the report, and
+`--budget` without a value is an error rather than a silent default.
+
+`scripts/prompt-surface.mjs` loads Pi's unbundled codemode renderer or finds its
+bundled equivalent. If Pi moves that internal, the catalogue column and
+selection report `unavailable` with the Pi version; declaration, prose and skill
+measurements still run. `surface:check` and the unit test fail closed in that
+case, because the all-seven-tools target would otherwise be unmeasured;
+`PI_SURFACE_ALLOW_UNAVAILABLE=1` reports the remaining columns instead. The
+script does not maintain a second renderer.
+
+The skill measurement uses Pi's own loader and formatter, then counts only the
+visible `<skill>` entries, not the host's fixed skill instructions. The
+maintainer skill's `disable-model-invocation: true` removes its entry while
+preserving `/skill:async-shell-maintainer`. The daily skill stays visible.
+
+`tests/prompt-surface.test.ts` uses a stub `ExtensionAPI` and no Pi session. It
+pins the budgets, registration order, parameter sets and every result field set,
+rejects a guideline copied verbatim into the consumer skill, and holds the
+visible skill entries to their ceiling with `async-shell` as the only entry. The
+real Pi E2E test independently applies the 5,000-character and per-tool
+1,300-character ceilings.
+
+Evidence: `prompt-surface.test.ts` — "registered tool prompt surface stays within RFC 0003 ceilings", "the package advertises only its consumer skill, within budget".

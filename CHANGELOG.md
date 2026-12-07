@@ -4,6 +4,14 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Added
+
+- `pnpm surface` and `pnpm surface:check` measure the seven registered tool declarations, model-facing prose, prompt guidelines, visible skill entries and Pi's codemode catalogue selection. `tests/prompt-surface.test.ts` enforces the same ceilings at test speed, fails closed when Pi's catalogue renderer is unreachable, and pins registration order, parameter sets, skill visibility and every result field set.
+
+### Changed
+
+- RFC 0003's declaration diet reduces the default prompt surface to 8,259 characters and the codemode `mode: "only"` sections to 11,750, so the default 3,000-token catalogue lists all seven tools. Six routing guidelines replace ten; workflow detail remains in `skills/async-shell/SKILL.md`, and no execution behavior, parameter, default or result field changes. `async-shell-maintainer` now requires explicit `/skill:async-shell-maintainer` invocation instead of appearing in every session's automatic skill list.
+
 ## [0.2.8] - 2026-12-07
 
 ### Added
