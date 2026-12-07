@@ -484,6 +484,12 @@ export function formatEvidence(friction: FrictionEvent): string {
   if (typeof evidence.count === "number" && Number.isFinite(evidence.count) && evidence.count >= 0) {
     parts.push(count(evidence.count) + " observed");
   }
+  if (friction.kind === "polling") {
+    const reads = amount(evidence.readCount);
+    const statuses = amount(evidence.statusCount);
+    if (reads !== undefined && reads > 0) parts.push(count(reads) + " × shell_read");
+    if (statuses !== undefined && statuses > 0) parts.push(count(statuses) + " × shell_status");
+  }
   if (evidence.after === "failure" || evidence.after === "cancelled") {
     parts.push("after " + evidence.after);
   }

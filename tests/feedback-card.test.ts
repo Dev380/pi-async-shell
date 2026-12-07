@@ -135,7 +135,7 @@ test("a card keeps the allowlisted shape flags, in one fixed order", () => {
   assert.ok(card.includes("`other`"), "an unknown tool name renders as other");
   assert.ok(card.includes("running · exitSource=pipefail · truncated"));
   assert.ok(card.includes("1.2s"), "the duration is formatted, not printed raw");
-  assert.ok(card.includes("polling anti-pattern"));
+  assert.ok(card.includes("possible polling pattern"));
   assert.ok(card.includes("3 observed, after failure, 1.2s later, screen unchanged"));
 });
 
@@ -267,16 +267,27 @@ test("signal labels dedupe by kind, in declaration order", () => {
     hostileFriction({ id: "f2", kind: "hard-failure" }),
     hostileFriction({ id: "f3", kind: "polling" }),
   ]);
-  assert.deepEqual(labels, ["tool hard failure", "polling anti-pattern"]);
+  assert.deepEqual(labels, ["tool hard failure", "possible polling pattern"]);
+});
+
+test("mixed inspections report possible polling and a count for each tool", () => {
+  const friction = hostileFriction({ evidence: { count: 3, readCount: 2, statusCount: 1 } });
+  assert.equal(frictionTitle([friction]), "pi-async-shell friction: possible polling pattern");
+  assert.equal(formatEvidence(friction), "3 observed, 2 × shell_read, 1 × shell_status");
+  assert.equal(
+    formatEvidence(hostileFriction({ evidence: { readCount: Number.NaN, statusCount: -1 } })),
+    "—",
+    "invalid counts from an edited spool never enter the card",
+  );
 });
 
 test("a title and a one-line summary name the signals, not the commands", () => {
   assert.equal(frictionTitle([]), "pi-async-shell friction report");
-  assert.equal(frictionTitle([hostileFriction()]), "pi-async-shell friction: polling anti-pattern");
-  assert.equal(signalSummary([hostileFriction()]), "1 signal detected (polling anti-pattern). Build a zero-payload structural trace for you to review?");
+  assert.equal(frictionTitle([hostileFriction()]), "pi-async-shell friction: possible polling pattern");
+  assert.equal(signalSummary([hostileFriction()]), "1 signal detected (possible polling pattern). Build a zero-payload structural trace for you to review?");
   assert.equal(
     signalSummary([hostileFriction(), hostileFriction({ id: "f2", kind: "bash-fallback" })]),
-    "2 signals detected (bash after a shell failure or cancel, polling anti-pattern). Build a zero-payload structural trace for you to review?",
+    "2 signals detected (bash after a shell failure or cancel, possible polling pattern). Build a zero-payload structural trace for you to review?",
   );
 });
 

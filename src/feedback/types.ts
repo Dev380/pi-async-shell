@@ -20,8 +20,9 @@ import type { ShellStatus } from "../core/types.ts";
  *
  * `hard-failure` is the extension failing, which is never a command exiting
  * non-zero. `bash-fallback` is a synchronous call after a failure the agent did
- * not retry. `polling` is C3 ("completion is an event, never a poll")
- * failing in practice. `pty-blindness` is a terminal that stopped answering.
+ * not retry. `polling` is an inspection sequence that may be C3 ("completion
+ * is an event, never a poll") failing in practice. `pty-blindness` is a
+ * terminal that stopped answering.
  */
 export type FrictionKind = "hard-failure" | "bash-fallback" | "polling" | "pty-blindness";
 
@@ -41,7 +42,7 @@ export const FRICTION_LABELS: Readonly<Record<FrictionKind, string>> = {
   // gave up, which the observer cannot see. Both triggers are named, because
   // `observeCancel` fires this signal as well.
   "bash-fallback": "bash after a shell failure or cancel",
-  polling: "polling anti-pattern",
+  polling: "possible polling pattern",
   "pty-blindness": "PTY interaction blindness",
 };
 
@@ -226,6 +227,9 @@ export interface TraceEntry {
 export interface FrictionEvidence {
   /** How many observations the detector counted, when it counts. */
   count?: number;
+  /** Live log reads and status checks that make up a possible polling signal. */
+  readCount?: number;
+  statusCount?: number;
   /** What preceded a synchronous fallback. */
   after?: "failure" | "cancelled";
   /** The gap between the friction and the fallback that followed it. */

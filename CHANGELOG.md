@@ -10,6 +10,10 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 - `macos-latest` CI coverage alongside Linux, with fixture-based unit tests for the Darwin boot-id and process-table parsers so the macOS paths are exercised without a macOS host.
 - `docs/rfcs/0002-node-pty-pty-backend.md`, the required RFC before the `script(1)` PTY wrapper can be replaced by `node-pty`. The `script(1)` backend remains in place in this release.
 
+### Fixed
+
+- Feedback no longer calls three mixed log reads and status checks a definite polling anti-pattern. A growing log resets the sequence, a remaining signal is labelled "possible polling pattern", and its evidence reports the `shell_read` and `shell_status` counts separately. Only `totalBytes` is compared, so log content stays out of the observer and the card. Issue #3 exposed both the growing-log false positive and the ambiguous evidence.
+
 ### Changed
 
 - `pid.json` is written by Node, not by shell. `pipe-supervisor.mjs` writes its own identity through the shared platform identity module, and the pty wrapper invokes `pid-json.mjs`, which writes the wrapper's identity through the same module. The shell no longer reads `/proc/<pid>/stat`, which silently produced `starttime: 0` on macOS. The pty exit record also gets `endedAt` from Node instead of the GNU-only `date +%s%3N`.

@@ -614,6 +614,6 @@ test("a spool from an earlier session is offered to the manual command", async (
   );
   await controller.runSlashCommand("file");
   const report = readFileSync(join(dir, "last-report.md"), "utf8");
-  assert.ok(report.includes("polling anti-pattern"));
+  assert.ok(report.includes("possible polling pattern"));
   assert.ok(report.includes("an earlier session (local spool)"));
 });

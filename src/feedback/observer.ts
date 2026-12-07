@@ -21,7 +21,7 @@
  * |---|---|---|
  * | hard failure | a `shell_*` result is an error | a user command exits non-zero: that is a normal outcome |
  * | bash fallback | a synchronous `bash` call follows a `shell_*` failure or cancel within the window, in the same turn, with no successful retry of the failed tool in between | `bash` runs on its own, the marker came from an earlier turn, or the agent recovered with the same tool |
- * | polling | the same handle is inspected live `POLL_THRESHOLD` times with no await or send in between | one deliberate inspection, a page through a finished log, or an offset page through a live one |
+ * | possible polling | the same handle is inspected live `POLL_THRESHOLD` times with no await, send or log growth in between | one deliberate inspection, a growing log, a finished log, or an offset page |
  * | PTY blindness | repeated sends left the rendered screen unchanged, and the work ended in `shell_cancel` | an interactive session whose screen advances |
  */
 
@@ -144,6 +144,11 @@ interface HandleState {
   polls: number;
   /** The turn a polling signal was last recorded for, so one poll episode makes one signal. */
   pollTurn: number;
+  /** Counts in the current inspection streak, reported without inferring intent. */
+  readCount: number;
+  statusCount: number;
+  /** Last live log size, used only as a progress signal; no log text is retained. */
+  lastReadBytes?: number;
   /** The trace row the current inspection streak started at, for the card's window. */
   firstPollTrace?: number;
   /** The trace row of the latest send, so a blindness signal can name its last keystroke. */
@@ -394,26 +399,38 @@ export class FrictionObserver {
     const state = this.handleState(key);
     const live = tool === "shell_read" ? isLive(data?.status) : hasLiveHandle(data);
     if (!live) {
-      state.polls = 0;
-      state.firstPollTrace = undefined;
+      this.resetPolls(key);
       return;
     }
+    if (tool === "shell_read") {
+      const totalBytes = numberOf(data?.totalBytes, MAX_NUMBER);
+      if (totalBytes !== undefined) {
+        const grew = state.lastReadBytes !== undefined && totalBytes > state.lastReadBytes;
+        state.lastReadBytes = totalBytes;
+        if (grew) {
+          this.resetPolls(key);
+          return;
+        }
+      }
+    }
     state.polls += 1;
+    if (tool === "shell_read") state.readCount += 1;
+    else state.statusCount += 1;
     if (state.polls === 1) state.firstPollTrace = index;
     if (state.polls < POLL_THRESHOLD || state.pollTurn === this.turnValue) return;
     state.pollTurn = this.turnValue;
     const count = state.polls;
+    const evidence = { count, readCount: state.readCount, statusCount: state.statusCount };
     // The episode is reported once and the count starts over, so a deliberate
     // inspection in the next turn is not a continuation of this one.
     const first = state.firstPollTrace;
-    state.polls = 0;
-    state.firstPollTrace = undefined;
+    this.resetPolls(key);
     this.recordFriction(
       "polling",
       tool,
       key,
-      { count },
-      `${count} live inspections of one handle without shell_await or shell_send`,
+      evidence,
+      `${count} live inspections without an await, send or log growth may be polling`,
       first === undefined ? [index] : [first, index],
     );
   }
@@ -665,6 +682,9 @@ export class FrictionObserver {
     const state = this.handles.get(id);
     if (!state) return;
     state.polls = 0;
+    state.readCount = 0;
+    state.statusCount = 0;
+    state.lastReadBytes = undefined;
     state.firstPollTrace = undefined;
   }
 
@@ -672,7 +692,14 @@ export class FrictionObserver {
   private handleState(id: string): HandleState {
     const existing = this.handles.get(id);
     if (existing) return existing;
-    const state: HandleState = { polls: 0, pollTurn: -1, sends: 0, unchanged: 0 };
+    const state: HandleState = {
+      polls: 0,
+      readCount: 0,
+      statusCount: 0,
+      pollTurn: -1,
+      sends: 0,
+      unchanged: 0,
+    };
     if (this.handles.size >= HANDLE_CAPACITY) {
       const oldest = this.handles.keys().next();
       if (!oldest.done) this.handles.delete(oldest.value);

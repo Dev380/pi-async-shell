@@ -49,6 +49,7 @@ A decision is never deleted. Mark it superseded and record what replaced it.
 | [0010](0010-deterministic-friction-observation-and-principal-gated-feedback.md) | Observe agent friction deterministically and gate feedback on the human principal | Accepted |
 | [0011](0011-anchor-a-friction-signal-to-its-trace-rows.md) | Anchor a friction signal to the trace rows it came from | Accepted |
 | [0012](0012-spend-the-card-budget-on-evidence-first.md) | Spend the card's budget on evidence before the end of the run | Accepted |
+| [0013](0013-treat-log-growth-as-progress-not-polling.md) | Treat log growth as progress, and qualify the remaining polling signal | Accepted |
 
 ADR 0001 to 0004 are backfilled. They record decisions the design series already
 carries, written down as decisions so that the design no longer has to explain

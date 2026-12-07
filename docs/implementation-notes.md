@@ -485,8 +485,16 @@ The four signals, and what each one deliberately ignores:
 |---|---|---|
 | Hard failure | a `shell_*` result with `isError`, classified into a closed-set `errorKind` | a command that exits non-zero: that is an outcome, not a defect |
 | Fallback to `bash` | a `bash` call within 60 s of a `shell_*` failure or cancel, in the same turn, with no successful retry of the failed tool in between | a `bash` call on its own, a marker from an earlier turn, and a failure the same tool later answered |
-| Polling | three live inspections of one handle with no await or send between | a page through a finished log, an offset page through a live one, and one deliberate inspection |
+| Possible polling | three live inspections of one handle with no await, send or log growth between | a finished log, a growing log, an offset page, and one deliberate inspection |
 | PTY blindness | two sends that left the screen digest unchanged, then a cancel | a session whose screen advances |
+
+The polling detector compares `totalBytes` between non-paging reads of one live
+handle. Growth is evidence of work, so it resets the read and status counts
+without retaining any log text. Three unchanged live inspections still report a
+"possible polling pattern": the observer sees calls, not intent. The evidence
+carries `readCount` and `statusCount`, so a mixed sequence says how many calls
+each tool contributed instead of naming only the tool that reached the
+threshold. The trace anchors remain the first and triggering calls.
 
 A resolved signal is a failure the agent answered with a successful retry. It
 keeps its place in the buffer, prints "answered by the agent" in a manual
@@ -581,7 +589,7 @@ dismissal.
 
 | Contract | Evidence |
 |---|---|
-| Detection is deterministic and payload-free | `tests/feedback-observer.test.ts` (both directions of all four rules), `tests/feedback-card.test.ts` (a card built from hostile fields) |
+| Detection is deterministic and payload-free | `tests/feedback-observer.test.ts` (both directions of all four rules, "a growing log resets both reads and status checks", "mixed live inspections name each tool and stay a possible pattern"), `tests/feedback-card.test.ts` (a card built from hostile fields, "mixed inspections report possible polling and a count for each tool") |
 | A signal keeps its evidence | `tests/feedback-card.test.ts` ("a signal's rows survive a tail long enough to push them out", "selectTrace keeps a window around each anchor and counts the gaps", "every signal's own row survives the budget before the tail does", "a card holding every signal a turn can produce still prints each anchor"), `tests/feedback-preferences.test.ts` ("merging incidents numbers rows once and moves each signal's anchors with its own rows", "a later snapshot replaces a signal's mutable state") |
 | A recovered failure is not a fallback | `tests/feedback-observer.test.ts` ("a successful retry of the failed tool is a recovery, not a fallback", "a failure marker does not survive the turn that produced it", "a different tool succeeding does not clear the failure marker") |
 | Prompting is deferred and interactive-only | `tests/feedback-controller.test.ts` (opt-in, cooldown, headless spool), `tests/feedback-mount.test.ts` (hooks and the command, "an error message in a later text block is still classified") |

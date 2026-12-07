@@ -37,6 +37,27 @@ const mutations = [
     tests: [observer],
   },
   {
+    name: "log growth no longer resets polling",
+    file: "src/feedback/observer.ts",
+    from: "if (grew) {\n          this.resetPolls(key);\n          return;\n        }",
+    to: "if (false) {\n          this.resetPolls(key);\n          return;\n        }",
+    tests: [observer],
+  },
+  {
+    name: "mixed polling drops tool counts",
+    file: "src/feedback/observer.ts",
+    from: "const evidence = { count, readCount: state.readCount, statusCount: state.statusCount };",
+    to: "const evidence = { count };",
+    tests: [observer],
+  },
+  {
+    name: "polling claims to know intent",
+    file: "src/feedback/types.ts",
+    from: "polling: \"possible polling pattern\",",
+    to: "polling: \"polling anti-pattern\",",
+    tests: [card],
+  },
+  {
     name: "shell_send no longer resets polling",
     file: "src/feedback/observer.ts",
     from: "if (call.tool === \"shell_await\" || call.tool === \"shell_send\" || call.tool === \"shell_cancel\") {",

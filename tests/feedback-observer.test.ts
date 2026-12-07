@@ -89,13 +89,13 @@ function start(h: Harness, handle: string, binding: "pipe" | "pty" = "pipe", cal
 let readSequence = 0;
 
 /** One `shell_read` whose output must never leave the observer. */
-function read(h: Harness, handle: string, status = "running"): void {
+function read(h: Harness, handle: string, status = "running", text = "SECRET OUTPUT sk-live-123"): void {
   const callId = "read-" + ++readSequence;
   const input = { id: handle, stream: "combined", mode: "tail" };
   h.call("shell_read", callId, input);
   h.result("shell_read", callId, {
     input,
-    structuredContent: { id: handle, status, text: "SECRET OUTPUT sk-live-123", truncated: false },
+    structuredContent: { id: handle, status, text, totalBytes: text.length, truncated: false },
   });
 }
 
@@ -414,7 +414,7 @@ test("a fallback marker is consumed by one bash call", () => {
 
 // -------------------------------------------------------------------- polling
 
-test("three live inspections of one handle are a polling anti-pattern", () => {
+test("three unchanged live inspections of one handle are possible polling", () => {
   const h = harness();
   h.observer.beginTurn();
   start(h, "sh_1");
@@ -426,6 +426,31 @@ test("three live inspections of one handle are a polling anti-pattern", () => {
   assert.equal(pending.length, 1);
   assert.equal(pending[0]?.kind, "polling");
   assert.equal(pending[0]?.evidence.count, POLL_THRESHOLD);
+});
+
+test("a growing log resets both reads and status checks", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  start(h, "sh_1");
+  status(h, "sh_1", true);
+  read(h, "sh_1", "running", "first");
+  read(h, "sh_1", "running", "first\nsecond");
+  status(h, "sh_1", true);
+  status(h, "sh_1", true);
+  assert.deepEqual(h.observer.takePending(), []);
+});
+
+test("mixed live inspections name each tool and stay a possible pattern", () => {
+  const h = harness();
+  h.observer.beginTurn();
+  start(h, "sh_1");
+  read(h, "sh_1");
+  read(h, "sh_1");
+  status(h, "sh_1", true);
+  const pending = h.observer.takePending();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]?.kind, "polling");
+  assert.deepEqual(pending[0]?.evidence, { count: 3, readCount: 2, statusCount: 1 });
 });
 
 test("shell_status without an id counts as one inspection of every handle", () => {
@@ -521,7 +546,9 @@ test("a second polling episode in a later turn is a second signal", () => {
   assert.equal(h.observer.takePending().length, 1, "one inspection in a new turn is not a new episode");
   read(h, "sh_1");
   read(h, "sh_1");
-  assert.equal(h.observer.takePending().length, 2);
+  const pending = h.observer.takePending();
+  assert.equal(pending.length, 2);
+  assert.deepEqual(pending[1]?.evidence, { count: 3, readCount: 3, statusCount: 0 });
 });
 
 test("paging a live log with offsets is addressing content, not polling", () => {
