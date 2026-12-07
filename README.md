@@ -106,6 +106,8 @@ const failures = await shell_read({
 });
 ```
 
+A wait that expires kills nothing. The result note says whether a completion event can resume the work: end the turn when it can, and report the observed state when it cannot.
+
 ## The seven tools
 
 | Tool | Purpose |

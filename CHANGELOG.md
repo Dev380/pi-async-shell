@@ -12,6 +12,7 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ### Fixed
 
+- `shell_await` bases timeout guidance on whether completion can resume the work, regardless of the wait duration. Readiness and pattern waits no longer promise an automatic continuation (issue #4).
 - Feedback no longer calls three mixed log reads and status checks a definite polling anti-pattern. A growing log resets the sequence, a remaining signal is labelled "possible polling pattern", and its evidence reports the `shell_read` and `shell_status` counts separately. Only `totalBytes` is compared, so log content stays out of the observer and the card. Issue #3 exposed both the growing-log false positive and the ambiguous evidence.
 
 ### Changed

@@ -611,7 +611,7 @@ const toolPromptGuidelines = {
     "When a later action needs an external state change, start one command that exits on that change. Set timeoutSeconds on that command. When no later action needs the new state, report the verified result and stop.",
   ],
   shell_await: [
-    "Finish independent work before waiting. Use at most one long wait in each codemode script. Reserve time within the 60-second script budget. When a full-length wait expires, end the turn and let completion delivery resume the work.",
+    "Finish independent work before waiting. Use at most one long wait in each codemode script. Reserve time within the 60-second script budget. After a wait expires, follow its note. When completion can resume the work, end the turn instead of waiting again.",
     "Wait only for an outcome that a later action uses. Otherwise, report the verified result and stop.",
   ],
   shell_read: [
@@ -943,12 +943,23 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
       // that only exists in the prose never reaches it.
       const clampNote =
         requestedWaitMs > MAX_WAIT_MS
-          ? `waitMs ${requestedWaitMs} clamped to ${MAX_WAIT_MS}; a completion message still wakes you when the command settles.`
+          ? `waitMs ${requestedWaitMs} clamped to ${MAX_WAIT_MS}.`
           : undefined;
+      const canResumeOnExit =
+        (params.until?.kind ?? "exit") === "exit" &&
+        result.stillRunning.length > 0 &&
+        result.stillRunning.every(
+          (handle) =>
+            handle.scope === "session" &&
+            handle.notifyOnCompletion !== false &&
+            handle.triggerOnCompletion !== false &&
+            handle.readyAt === undefined,
+        );
       const timeoutNote = result.timedOutWaiting
-        ? waitMs >= MAX_WAIT_MS
-          ? "The full-length wait expired. Nothing was killed. End the turn; a completion message will wake you when the command settles. Do not issue another blocking await for the same work."
-          : "The wait expired. Nothing was killed. End the turn if the remaining work is long, or await again."
+        ? "The wait expired. Nothing was killed. " +
+          (canResumeOnExit
+            ? "End the turn and let completion delivery resume the work. Do not issue another blocking await for the same work."
+            : "No completion event is guaranteed to resume this wait. Report what you observed, and wait again only for an outcome a later action uses.")
         : undefined;
       // The registry's own note says why a stream was remapped, and belongs with
       // the guidance this call already carries.

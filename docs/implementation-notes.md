@@ -214,7 +214,9 @@ Evidence: `extension-e2e.test.ts` — "an await in mode all holds a sibling's se
 
 By host convention, `content` is what the model reads and `structuredContent` is what a program reads. The clamping notices (`waitMs` above 50 s, `inlineSettleMs` above 10 s) and the end-the-turn advice after a full-length wait existed only in `content`, so a `codemode` script that read `tools.shell_await(...)` lost them: it saw a bounded wait with no explanation and no instruction about what to do next. Both results now carry a `note` field with the same text, and `ShellStartResult` and `ShellAwaitResult` name it in the type.
 
-Evidence: `extension-e2e.test.ts` — "oversized wait and inline-settle values are clamped with a visible note", "an expired wait carries its guidance in structured content".
+The timeout advice answers capability rather than duration. `shell_await` reads the handles it left running: a live `session` handle that notifies and triggers a turn after it settles can resume the work through a completion event, so the note ends the turn. A `workspace` handle, a handle that already reached readiness, or a readiness or pattern condition promises no such continuation, and the note says so instead. Asking for 45 s rather than the 50 s ceiling no longer changes what the note recommends, which is what issue #4 showed: three blocking waits on one handle, and advice that invited a fourth.
+
+Evidence: `extension-e2e.test.ts` — "oversized wait and inline-settle values are clamped with a visible note", "an expired wait ends the turn only when completion can resume it".
 
 ### 3.16 A terminal keeps the signal dispositions its command was born with
 

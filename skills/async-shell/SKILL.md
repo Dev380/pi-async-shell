@@ -17,7 +17,7 @@ Commands use /bin/bash -c by default. The fallback is /bin/sh. The runtime ignor
 - Preserve complete command output in the durable log. Use shell_read instead of tail, head, grep, or wc output pipes. Output pipes can truncate the log or replace the source exit code.
 - Pass cwd to shell_start instead of prefixing the command with cd.
 - Keep the handle. A codemode script shares no local variables with the next one, so return the `id` when a later call needs it: `text(JSON.stringify({ id: s.id, status: s.status }))`. `shell_await` with an id that no result ever printed is refused as an unknown handle. When the next step depends on the start, do both in one script.
-- Finish independent work before waiting. Use at most one long blocking wait in each codemode script. Reserve time within the 60-second script budget. When a full-length wait expires, end the turn. Let completion delivery resume the work.
+- Finish independent work before waiting. Use at most one long blocking wait in each codemode script. Reserve time within the 60-second script budget. When a wait expires, follow its note. If completion can resume the work, end the turn.
 - Before starting a wait, identify the later action that uses its outcome. When no later action needs an external state change, report the verified result and stop. Skip polling and watchers in this case.
 - When a later action needs an external state change, start one command that exits on that change. Set timeoutSeconds. Await that command once. If the wait expires, end the turn and let completion delivery resume the work.
 - Wait for readiness with until: pattern or a ready marker. Use shell_await instead of status polling or sleep loops.
@@ -117,7 +117,7 @@ Use only session or workspace for scope. The removed turn scope is invalid.
 
 shell_await waitMs defaults to 30000. The tool clamps values above 50000. The result note reports the clamp.
 
-When a full-length wait expires, end the turn. Completion delivery starts the next decision. Repeated blocking waits consume the codemode script budget.
+When a wait expires, follow its note. End the turn when completion delivery can resume the work. Readiness and pattern matches do not start a new turn on their own.
 
 shell_read returns at most 2000 lines or 50 KiB per call. The first reached limit applies.
 

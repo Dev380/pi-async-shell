@@ -1084,25 +1084,44 @@ test("oversized wait and inline-settle values are clamped with a visible note", 
   }
 });
 
-test("an expired wait carries its guidance in structured content", { timeout: 120_000 }, async () => {
+test("an expired wait ends the turn only when completion can resume it", { timeout: 120_000 }, async () => {
   const previousShell = process.env.PI_ASYNC_SHELL;
   process.env.PI_ASYNC_SHELL = "/bin/sh";
   const harness = await createHarness();
+  const started: string[] = [];
+  const start = async (input: Record<string, unknown>): Promise<string> => {
+    const result = await harness.callToolResult("shell_start", { command: "sleep 5", inlineSettleMs: 0, ...input });
+    const id = result.structuredContent.id as string;
+    started.push(id);
+    return id;
+  };
   try {
-    const started = await harness.callTool("shell_start", {
-      command: "sleep 5",
-      scope: "session",
-      inlineSettleMs: 0,
-      triggerOnCompletion: false,
-    });
-    const id = started.match(/sh_[0-9a-f]{8}/)?.[0];
-    assert.ok(id);
-    const expired = await harness.callToolResult("shell_await", { ids: id, waitMs: 100 });
+    // A waking session handle: its settle delivers a completion that starts a turn.
+    // 45 s is what the issue #4 run asked for, and it used to invite another wait.
+    const waking = await start({});
+    const expired = await harness.callToolResult("shell_await", { ids: waking, waitMs: 100 });
     assert.equal(expired.structuredContent.timedOutWaiting, true);
     assert.equal(expired.structuredContent.settled, false);
-    assert.match(expired.structuredContent.note, /The wait expired\. Nothing was killed\./);
-    await harness.callTool("shell_cancel", { ids: id, ladder: "force" });
+    assert.match(expired.structuredContent.note, /End the turn and let completion delivery resume the work/);
+
+    const quiet = await start({ triggerOnCompletion: false });
+    const quietExpired = await harness.callToolResult("shell_await", { ids: quiet, waitMs: 100 });
+    assert.match(quietExpired.structuredContent.note, /No completion event is guaranteed/);
+
+    // A workspace record does not wake an idle session, so its note promises nothing.
+    const workspace = await start({ scope: "workspace" });
+    const workspaceExpired = await harness.callToolResult("shell_await", { ids: workspace, waitMs: 100 });
+    assert.match(workspaceExpired.structuredContent.note, /No completion event is guaranteed/);
+
+    // Readiness has no completion event of its own, even on a waking handle.
+    const readiness = await harness.callToolResult("shell_await", {
+      ids: waking,
+      until: { kind: "ready" },
+      waitMs: 100,
+    });
+    assert.match(readiness.structuredContent.note, /No completion event is guaranteed/);
   } finally {
+    for (const id of started) await harness.callTool("shell_cancel", { ids: id, ladder: "force" });
     harness.dispose();
     if (previousShell === undefined) delete process.env.PI_ASYNC_SHELL;
     else process.env.PI_ASYNC_SHELL = previousShell;
