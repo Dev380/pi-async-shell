@@ -117,9 +117,9 @@ Windows 阶段 1 读取缓存 250 ms 的 CIM 进程快照，只保留 ppid 后�
 - **终端视口不是日志。** 终端显示的内容包含覆盖与光标寻址。它不是字节流的证据。
 - **上限是同一策略覆盖两种绑定。** `pipe` 执行在 `PI_ASYNC_SHELL_MAX_LOG_BYTES` 停止记录并继续排空管道。`pty` 录制在同一个上限停止增长，因为监督器持续消费 `node-pty` 输出，而有界写者丢弃超出部分。两种情况都不会杀死进程。旧的 `util-linux` `--output-limit` 会杀死进程，因此已被否决（ADR 0007）。
 - **等待受宿主限制。** `shell_await` 不能超过 50000 ms。工具调用无法挂起。更长的等待靠结束轮次，而不是增大 `waitMs`。驻留会话挂起直到完成；单次宿主在 `agent_before_settle` 等待仍存活、未就绪且同时启用通知与触发的 `session` 执行，然后投递记录并继续运行。已就绪与不唤醒 Agent 的工作仍由最终关闭回收；必须活过该退出的工作属于 `workspace`。
-- **平台支持按能力选择。** Linux 使用 procfs，macOS 使用 `sysctl` 与 `ps`，Windows 使用 CIM `CreationDate` 与从 uptime 推导的 boot id。三者都提供 `(boot_id, pid, start)` 身份。Linux 与 macOS 提供进程组信号和标签／ppid／进程组围栏；Windows 阶段 1 只提供 ppid 闭包与 `taskkill`，并在每个取消结果中写明较弱的保证。
+- **平台支持按能力选择。** Linux 使用 procfs，macOS 使用 `sysctl` 与 `ps`，Windows 使用 CIM `CreationDate` 与从 uptime 推导的 boot id。三者都提供 `(boot_id, pid, start)` 身份。Linux 与 macOS 提供进程组信号和标签／ppid／进程组围栏。Windows 阶段 1 只提供 ppid 闭包与 `taskkill`，并在每个取消结果中写明较弱的保证；它留在代码树里但本版本被关闭。
 - **macOS 启动时间只有一秒精度。** `lstart` 没有亚秒字段。因此同一秒内复用的 pid 可能看起来仍是同一个进程，而 Linux 时钟滴答能把两者分开。boot id 仍然能区分重启。
-- **`pty` 依赖可选原生后端。** 三个平台都使用 `node-pty`。后端缺失或不兼容时，`shell_start` 只对 `pty` 报告能力错误，`pipe` 仍可使用。ConPTY 会改写终端控制序列，所以 Windows 的 `ptyView` 保真度需要 Windows 录制与验收测试。本文没有记录真实 Windows 运行已通过的结果。
+- **`pty` 依赖可选原生后端。** Linux 与 macOS 使用 `node-pty`；Windows 路径已就位但被关闭。后端缺失或不兼容时，`shell_start` 只对 `pty` 报告能力错误，`pipe` 仍可使用。ConPTY 会改写终端控制序列，所以 Windows 的 `ptyView` 保真度需要 Windows 录制与验收测试。本文没有记录真实 Windows 运行已通过的结果。
 
 ---
 

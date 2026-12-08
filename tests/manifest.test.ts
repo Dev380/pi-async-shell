@@ -29,9 +29,11 @@ function githubRepo(url: string): { owner: string; repo: string } | null {
   return match ? { owner: match[1], repo: match[2] } : null;
 }
 
-test("Windows installs are allowed and the native PTY backend is pinned and optional", () => {
+test("only POSIX installs are allowed and the native PTY backend is pinned and optional", () => {
   const pkg = manifest();
-  assert.deepEqual(pkg.os, ["linux", "darwin", "win32"]);
+  // Windows phase 1 is staged in the tree and disabled, so npm must refuse the
+  // install there rather than serve a pty binding that cannot deliver input.
+  assert.deepEqual(pkg.os, ["linux", "darwin"]);
   assert.equal(pkg.optionalDependencies?.["node-pty"], "1.1.0");
   for (const hook of ["preinstall", "install", "postinstall"]) {
     assert.equal(pkg.scripts?.[hook], undefined, `${hook} must not download a binary`);

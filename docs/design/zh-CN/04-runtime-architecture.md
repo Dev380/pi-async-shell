@@ -27,7 +27,7 @@ tracks:
 
 注册表、spawn 配方、遏制、取消与日志管理构成核心。核心对 Pi 的消息机制一无所知。落定产生事件。扩展层决定把它作为后续消息投递、作为 TUI 通知，还是完全不投递。这种分离买到的是可测试性，不是宿主可移植性。`pi-coding-agent` 是唯一目标。`05-durability-and-containment.md` 说明了从哪里读过什么、又留在了哪里。
 
-平台支持是一层能力，而不是一次操作系统判断。`src/core/platform.ts` 报告 `procfs`、`signals`、`pty` 与运行时分支所用的其他值。`src/core/linux.ts` 通过 procfs 实现身份与遏制。`src/core/darwin.ts` 通过 `sysctl -n kern.boottime`、一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照，以及用于环境标签的 `ps -E` 实现同一份契约。`identity.ts` 与 `containment.ts` 是所选实现之上的可移植门面。`src/core/win32.ts` 通过缓存的 CIM 进程表实现身份，通过 ppid 闭包与 `taskkill /T /F` 实现收容。三个平台的 `pty` 都使用 `node-pty`；可选原生后端只按该绑定加载。
+平台支持是一层能力，而不是一次操作系统判断。`src/core/platform.ts` 报告 `procfs`、`signals`、`pty` 与运行时分支所用的其他值。`src/core/linux.ts` 通过 procfs 实现身份与遏制。`src/core/darwin.ts` 通过 `sysctl -n kern.boottime`、一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照，以及用于环境标签的 `ps -E` 实现同一份契约。`identity.ts` 与 `containment.ts` 是所选实现之上的可移植门面。`src/core/win32.ts` 通过缓存的 CIM 进程表实现身份，通过 ppid 闭包与 `taskkill /T /F` 实现收容；它留在代码树里但被关闭，因为在 ConPTY 输入路径可用之前 `capabilitiesFor("win32").supported` 为假。Linux 与 macOS 的 `pty` 使用 `node-pty`；可选原生后端只按该绑定加载。
 
 ```
 registry（句柄、作用域、等待者、完成记录）

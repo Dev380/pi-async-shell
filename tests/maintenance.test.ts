@@ -74,10 +74,9 @@ test("platform capabilities select the supported implementation", () => {
   assert.equal(capabilitiesFor("linux").procfs, true);
   assert.equal(capabilitiesFor("darwin").procfs, false);
   assert.equal(capabilitiesFor("darwin").signals, true);
-  assert.equal(capabilitiesFor("win32").supported, true);
+  assert.equal(capabilitiesFor("win32").supported, false, "Windows phase 1 is not released");
   assert.doesNotThrow(() => assertSupported("linux"));
   assert.doesNotThrow(() => assertSupported("darwin"));
-  assert.doesNotThrow(() => assertSupported("win32"));
 });
 
 test("runtime directories are owner-only", () => {

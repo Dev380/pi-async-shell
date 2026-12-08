@@ -29,7 +29,7 @@ An accepted RFC is never deleted. Number it, link it, leave it.
 | RFC | Subject | Status |
 |---|---|---|
 | `0002-node-pty-pty-backend.md` | Replace the `script(1)` PTY wrapper with node-pty | Draft |
-| `0004-windows-platform-support.md` | Windows support, phase 1: Git Bash, node-pty, stdin owner watch | Draft |
+| `0004-windows-platform-support.md` | Windows support, phase 1: Git Bash, node-pty, stdin owner watch | Draft — deferred out of 0.3.0 |
 
 ## Modelling a proposal
 

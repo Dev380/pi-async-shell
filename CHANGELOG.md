@@ -8,11 +8,16 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ### Added
 
-- Windows phase 1 support for pipe and PTY executions through Git Bash, CIM process identity, `taskkill` containment with an observable-process limitation, and Windows CI coverage. Promotion uses junctions without elevation.
-- A pinned optional `node-pty` backend for Linux, macOS, and Windows, including ConPTY smoke coverage. PTY input now uses a Unix socket or Windows named pipe, and both supervisor kinds watch their owner through stdin. PTY stream symlinks and the old POSIX wrapper are gone.
+- One `node-pty` supervisor replaces the `script(1)` PTY wrapper. PTY input moves from a stdin FIFO to a Unix socket, both supervisor kinds watch their owner through stdin, and the `stdout.log`/`ptyView.log` symlinks become stream names that map to `combined.log`. The recording is bounded by the same writer and the same cap as a pipe log.
+- `pty` on macOS. The binding was a capability that platform did not have; it is now the same supervisor Linux uses.
+
+### Changed
+
+- Windows phase 1 — the `win32.ts` identity and containment implementation, the shell dialect layer, and a non-blocking CI job — is staged in the tree and disabled. `package.json` omits `win32` from `os` and `assertSupported` refuses the platform: the PTY binding does not deliver input or `^C` through ConPTY yet.
 
 ### Fixed
 
+- `pty` starts on macOS. node-pty publishes its darwin `spawn-helper` prebuild at mode 644 and pnpm preserves that mode, so `posix_spawnp` failed with EACCES; the supervisor restores the execute bit before the first spawn (microsoft/node-pty#850).
 - A `pty` execution killed by a signal now reports that signal by name and carries no exit code. `node-pty` numbers a signal and keeps `exitCode: 0` beside it, so the live status path read a death and the adoption path read a success: one execution was `failed` while Pi watched and `completed` after a restart. Both paths now read one normalized exit record.
 - An exit record now names a signal only when there was one: a `pipe` record no longer writes `signal: null`, and a clean `pty` exit no longer writes `signal: 0`.
 - A `pty` input endpoint is published in `pid.json` instead of being re-derived from the execution directory. A second process that normalized that path differently derived a different name and every write silently reported `wrote: false`.

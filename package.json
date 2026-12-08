@@ -33,8 +33,7 @@
   },
   "os": [
     "linux",
-    "darwin",
-    "win32"
+    "darwin"
   ],
   "files": [
     "src/",

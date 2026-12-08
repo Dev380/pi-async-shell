@@ -9,8 +9,10 @@
  * containment ladder, and node-pty for terminal support.
  * A platform can therefore gain one capability without being treated as Linux.
  *
- * Windows has no POSIX signals and no Job Objects in phase 1, so `signals` is
- * false there and containment is the observation-limited one in `win32.ts`.
+ * Windows is not shipped yet. `win32.ts` and the dialect work are in the tree
+ * and covered by fixtures, but `supported` is false, so every entry point
+ * refuses that platform and `package.json` does not list it in `os`. Flip the
+ * three values here to enable it, after a real Windows run is recorded.
  */
 export interface PlatformCapabilities {
   platform: NodeJS.Platform;
@@ -29,14 +31,13 @@ export interface PlatformCapabilities {
 export function capabilitiesFor(platform: NodeJS.Platform): PlatformCapabilities {
   const linux = platform === "linux";
   const darwin = platform === "darwin";
-  const win32 = platform === "win32";
   return {
     platform,
     procfs: linux,
     signals: linux || darwin,
-    pty: linux || darwin || win32,
-    identity: linux || darwin || win32,
-    supported: linux || darwin || win32,
+    pty: linux || darwin,
+    identity: linux || darwin,
+    supported: linux || darwin,
   };
 }
 
@@ -61,6 +62,6 @@ export function assertSupported(candidate: NodeJS.Platform = process.platform): 
   ].filter((value): value is string => Boolean(value));
   throw new Error(
     `pi-async-shell does not support ${candidate}: missing ${missing.join(" and ")}. ` +
-      "Supported platforms: linux, darwin, win32.",
+      "Supported platforms: linux, darwin.",
   );
 }

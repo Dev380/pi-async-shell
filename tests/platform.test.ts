@@ -52,8 +52,10 @@ test("platform capabilities select the supported implementation", () => {
   assert.equal(capabilitiesFor("darwin").procfs, false);
   assert.equal(capabilitiesFor("darwin").signals, true);
   assert.equal(capabilitiesFor("darwin").pty, true);
+  // Windows phase 1 is staged in the tree and disabled in the release: its pty
+  // binding does not deliver input or ^C on ConPTY yet.
   assert.deepEqual(capabilitiesFor("win32"), {
-    platform: "win32", procfs: false, signals: false, pty: true, identity: true, supported: true,
+    platform: "win32", procfs: false, signals: false, pty: false, identity: false, supported: false,
   });
   assert.equal(platform, process.platform);
   assert.equal(procfs, capabilitiesFor(process.platform).procfs);
@@ -61,11 +63,11 @@ test("platform capabilities select the supported implementation", () => {
   assert.equal(pty, capabilitiesFor(process.platform).pty);
 });
 
-test("assertSupported accepts Linux, macOS and Windows and refuses unknown platforms", async () => {
+test("assertSupported accepts Linux and macOS and refuses the rest", async () => {
   const { assertSupported } = await import("../src/core/platform.ts");
   assert.doesNotThrow(() => assertSupported("linux"));
   assert.doesNotThrow(() => assertSupported("darwin"));
-  assert.doesNotThrow(() => assertSupported("win32"));
+  assert.throws(() => assertSupported("win32"), /does not support win32/);
   assert.throws(() => assertSupported("freebsd"), /does not support freebsd/);
 });
 
