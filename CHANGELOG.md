@@ -4,6 +4,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 
 - Windows phase 1 support for pipe and PTY executions through Git Bash, CIM process identity, `taskkill` containment with an observable-process limitation, and Windows CI coverage. Promotion uses junctions without elevation.
@@ -296,7 +298,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.10...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.0
 [0.2.10]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.10
 [0.2.9]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.9
 [0.2.8]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.8
