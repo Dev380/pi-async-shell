@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -419,8 +419,10 @@ test("a renamed file keeps one history under the name it carries today", () => {
 
     const tracked = readTracked("HEAD", cwd);
     assert.deepEqual([...tracked].sort(), ["src/keep.ts", "src/new.ts"]);
+    mkdirSync(join(cwd, "scripts"));
+    copyFileSync(join(ROOT, "scripts", "dsm.mjs"), join(cwd, "scripts", "dsm.mjs"));
     const report = buildReport(options(), commits, tracked, readStructure(cwd), readTip("HEAD", cwd));
-    assert.equal(report.structureAvailable, false);
+    assert.equal(report.structureAvailable, true);
     assert.equal(findPair(report.pairs, "src/keep.ts", "src/new.ts").n, 2);
   } finally {
     rmSync(cwd, { recursive: true, force: true });

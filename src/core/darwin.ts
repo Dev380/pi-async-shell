@@ -121,7 +121,17 @@ export function createDarwinIdentity(exec: ExecFile = nodeExec): ContainmentIden
   }
 
   function readProcess(pid: number): ProcStat | undefined {
-    return parsePsStat(exec("ps", ["-p", String(pid), "-o", "pid=,ppid=,pgid=,state=,lstart="]));
+    try {
+      return parsePsStat(exec("ps", ["-p", String(pid), "-o", "pid=,ppid=,pgid=,state=,lstart="]));
+    } catch (error) {
+      // BSD ps exits 1 without output when no process matches the selector.
+      // This is expected when a child exits between a snapshot and this probe.
+      const failure = error as { status?: number; stdout?: string; stderr?: string } | null;
+      if (failure?.status === 1 && failure.stdout?.trim() === "" && failure.stderr?.trim() === "") {
+        return undefined;
+      }
+      throw error;
+    }
   }
 
   function processIdentity(pid: number): ProcIdentity | undefined {

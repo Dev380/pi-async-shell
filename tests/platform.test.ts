@@ -116,6 +116,22 @@ test("pid-json.mjs writes the shared identity record", () => {
   }
 });
 
+test("darwin treats a vanished PID as absent but propagates probe errors", () => {
+  const identity = createDarwinIdentity((file, args) => {
+    if (file === "ps" && args[0] === "-p") {
+      throw Object.assign(new Error("ps exited 1"), {
+        status: 1,
+        stdout: "\n",
+        stderr: args[1] === "999" ? "" : "ps: unexpected error",
+      });
+    }
+    return fakeExec(file, args);
+  });
+  assert.equal(identity.processIdentity(999), undefined);
+  assert.equal(identity.identityAlive({ pid: 999, bootId: identity.bootId(), start: 1 }), false);
+  assert.throws(() => identity.readProcess(998), /ps exited 1/);
+});
+
 test("darwin identity, descendants and groups use the parsed snapshot", () => {
   const identity = createDarwinIdentity(fakeExec);
   const root = identity.processIdentity(100);
