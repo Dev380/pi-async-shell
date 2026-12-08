@@ -8,15 +8,34 @@ import { writeJsonAtomicSync } from "./records.ts";
 
 /**
  * Record the supervisor's identity, plus whatever the binding has to publish.
+ *
+ * This record is an aid, not a prerequisite. It lets a later Pi adopt the
+ * execution by identity, and it carries the endpoint the binding publishes; the
+ * registry already captured the identity from the spawning side. A host that
+ * cannot answer for its own process — a transient `sysctl` failure on macOS is
+ * one — must not fail the command it was asked to run, so the repair goes to a
+ * diagnostic record instead and the execution proceeds.
+ *
  * @param {string} dir
  * @param {Record<string, unknown>} [extra] fields a later reader cannot derive, such as the input endpoint
+ * @returns {boolean} whether the identity record was written
  */
 export function writeSupervisorIdentity(dir, extra = {}) {
-  const own = processIdentity(process.pid);
-  if (!own) throw new Error("cannot read own process identity");
-  writeJsonAtomicSync(join(dir, "pid.json"), {
-    pid: own.pid, pgid: own.pgid, starttime: own.start, bootId: own.bootId, ...extra,
-  });
+  try {
+    const own = processIdentity(process.pid);
+    if (!own) throw new Error("cannot read own process identity");
+    writeJsonAtomicSync(join(dir, "pid.json"), {
+      pid: own.pid, pgid: own.pgid, starttime: own.start, bootId: own.bootId, ...extra,
+    });
+    return true;
+  } catch (error) {
+    try {
+      writeJsonAtomicSync(join(dir, "identity-error.json"), { error: String(error), at: Date.now() });
+    } catch {
+      // Nothing left to report with.
+    }
+    return false;
+  }
 }
 
 /** @param {number} pid @param {NodeJS.Signals} signal */

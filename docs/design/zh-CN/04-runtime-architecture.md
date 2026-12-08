@@ -157,6 +157,7 @@ POSIX 上的三个视图覆盖三种不同的逃逸。标签能活过被重新�
 | `log-cap.json` | 监督器或录制写者 | 已到达上限 |
 | `stdin.sock`（POSIX，退出时删除）或 Windows 命名管道 | PTY 监督器 | 终端输入；地址记录在 `pid.json` 里 |
 | `supervisor-ready.json` | PTY 监督器 | PTY 已存在并可接收输入；启动时写一次 |
+| `identity-error.json` | 两种监督器之一，仅失败时 | `pid.json` 为何写不出；执行照常继续 |
 | `.surfaced` | 注册表（仅 workspace） | 该完成已投递过一次 |
 
 上限是*日志*策略，所以绝不能变成*进程*策略。到达 `PI_ASYNC_SHELL_MAX_LOG_BYTES`（默认 100 MiB）时：

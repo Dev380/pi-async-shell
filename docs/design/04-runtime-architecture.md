@@ -157,6 +157,7 @@ Layout under `.pi/async-shell/{sessions/<sessionId>-<pid>|workspace}/<id>/`:
 | `log-cap.json` | supervisor or recording writer | the cap was reached |
 | `stdin.sock` (POSIX, removed at exit) or a Windows named pipe | PTY supervisor | terminal input; its address is published in `pid.json` |
 | `supervisor-ready.json` | PTY supervisor | the PTY exists and accepts input; written once at startup |
+| `identity-error.json` | either supervisor, only on failure | why `pid.json` could not be written; the execution continues without it |
 | `.surfaced` | registry (workspace only) | this completion was delivered once |
 
 The cap is a *logging* policy, so it must not become a *process* policy. When `PI_ASYNC_SHELL_MAX_LOG_BYTES` (default 100 MiB) is reached:
