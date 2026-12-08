@@ -1,6 +1,6 @@
 ---
 kind: notes
-applies_to: 0.2.9
+applies_to: 0.2.10
 tracks:
   - src/core/registry.ts
   - src/core/records.ts

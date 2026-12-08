@@ -4,6 +4,13 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-08
+
+### Fixed
+
+- macOS pipe executions now settle when their supervisor exits. The Darwin process probe treats a vanished PID as absent and rejects out-of-range PIDs in workspace records before calling `ps`.
+- CI streams assertion failures as they happen and bounds test execution. The co-change rename fixture now includes the import graph script.
+
 ## [0.2.9] - 2026-12-08
 
 ### Added
@@ -277,7 +284,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.9...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.2.10...HEAD
+[0.2.10]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.10
 [0.2.9]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.9
 [0.2.8]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.8
 [0.2.7]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.7

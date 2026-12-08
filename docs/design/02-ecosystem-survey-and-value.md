@@ -1,6 +1,6 @@
 ---
 kind: empirical
-applies_to: 0.2.9
+applies_to: 0.2.10
 tracks:
   - package.json
   - bench/REPORT.md
