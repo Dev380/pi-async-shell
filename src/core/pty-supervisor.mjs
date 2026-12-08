@@ -3,15 +3,40 @@
 
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { once } from "node:events";
 import { exitRecord, writeJsonAtomicSync } from "./records.ts";
-import { unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { openRecording } from "./recording-writer.mjs";
 import { killWindowsTree, signalGroup, watchOwner, writeSupervisorIdentity } from "./supervisor-control.mjs";
 
 const [dir, shell, argsArgument, watchArgument, capArgument, endpoint, cols, rows] = process.argv.slice(2);
 if (!dir || !shell || !argsArgument || !endpoint) throw new Error("missing PTY supervisor arguments");
+
+/**
+ * Restore the execute bit node-pty publishes without.
+ *
+ * node-pty 1.1.0 publishes its darwin prebuild of "spawn-helper" at mode 644
+ * (microsoft/node-pty#850) and pnpm preserves the tarball's mode, so
+ * `posix_spawnp` of that helper fails with EACCES and every darwin spawn
+ * reports "posix_spawnp failed". Repair the bit on the path node-pty resolves
+ * for itself, before the first spawn. No other platform loads the helper.
+ */
+function ensureSpawnHelper() {
+  if (process.platform !== "darwin") return;
+  const root = join(dirname(createRequire(import.meta.url).resolve("node-pty")), "..");
+  for (const candidate of [
+    join(root, "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"),
+    join(root, "build", "Release", "spawn-helper"),
+  ]) {
+    try {
+      if ((statSync(candidate).mode & 0o111) === 0o111) continue;
+      chmodSync(candidate, 0o755);
+    } catch {
+      // Absent, or not ours to change; the spawn reports whatever is left.
+    }
+  }
+}
 
 /** @type {import("node-pty").IPty | undefined} */
 let terminal;
@@ -45,6 +70,7 @@ try {
   server.listen(endpoint);
   await listening;
   if (process.platform !== "win32") process.umask(originalUmask);
+  ensureSpawnHelper();
   /** @type {typeof import("node-pty")} */
   const pty = createRequire(import.meta.url)("node-pty");
   const child = pty.spawn(shell, JSON.parse(argsArgument), {
