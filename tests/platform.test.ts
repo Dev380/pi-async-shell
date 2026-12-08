@@ -130,6 +130,7 @@ test("darwin treats a vanished PID as absent but propagates probe errors", () =>
   assert.equal(identity.processIdentity(999), undefined);
   assert.equal(identity.identityAlive({ pid: 999, bootId: identity.bootId(), start: 1 }), false);
   assert.throws(() => identity.readProcess(998), /ps exited 1/);
+  assert.equal(identity.readProcess(999_999), undefined);
 });
 
 test("darwin identity, descendants and groups use the parsed snapshot", () => {

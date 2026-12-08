@@ -52,7 +52,9 @@ jobs:
         timeout-minutes: 7
         # TAP prints assertion diagnostics with each failure instead of waiting
         # for the final summary. The default timeout also bounds test workers.
-        run: node --test --test-concurrency=1 --test-reporter=tap --test-timeout=120000 "tests/**/*.test.ts"
+        run: >-
+          node --test --test-concurrency=1 --test-reporter=tap
+          --test-timeout=120000 "tests/**/*.test.ts"
 
       # Prints the published file list. A files entry that stopped matching the
       # extension, the skill or the license shows up here.

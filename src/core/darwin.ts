@@ -121,6 +121,8 @@ export function createDarwinIdentity(exec: ExecFile = nodeExec): ContainmentIden
   }
 
   function readProcess(pid: number): ProcStat | undefined {
+    // XNU PID_MAX is 99999. An out-of-range PID in a record cannot be live.
+    if (!Number.isInteger(pid) || pid < 1 || pid > 99_999) return undefined;
     try {
       return parsePsStat(exec("ps", ["-p", String(pid), "-o", "pid=,ppid=,pgid=,state=,lstart="]));
     } catch (error) {
