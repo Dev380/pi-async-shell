@@ -1,9 +1,16 @@
 # 0005. Run `script(1)` in the foreground of the PTY wrapper
 
-- **Status:** Accepted
+- **Status:** Superseded by [RFC 0004](../rfcs/0004-windows-platform-support.md)
 - **Applies to:** 0.2.3
 - **Supersedes:** none
 - **Design:** `docs/design/03-execution-model-and-primitives.md`, `docs/design/05-durability-and-containment.md`
+
+> Superseded. RFC 0004 deletes the wrapper, so there is no `script(1)` placement
+> left to decide. A `^C` now travels to the child through the PTY line
+> discipline, because the supervisor that owns the master writes the byte to it.
+> The record below is kept for the reasoning: the defect it describes was real,
+> and the property it protected — a `^C` that reaches the foreground process
+> group — is still the acceptance target.
 
 ## Context
 

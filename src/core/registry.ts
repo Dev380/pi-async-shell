@@ -56,24 +56,16 @@ import { keyToBytes } from "./keys.ts";
 import { readinessMarkerExists } from "./readiness.ts";
 import {
   readDeltaSync,
+  readExitRecord,
   readJson,
   requestFileName,
   sizeOf,
-  writeFifo,
+  writePtyInput,
   writeJsonAtomic,
   writeJsonAtomicSync,
 } from "./records.ts";
-import { applyPipelineStatus, resolveShell, type ShellPolicy } from "./shell-policy.ts";
-import {
-  fifoPath,
-  ptyLauncher,
-  readPtySize,
-  resolvePtySize,
-  spawnPipe,
-  spawnPty,
-  writePtySize,
-  writeWrapper,
-} from "./spawn.ts";
+import { applyPipelineStatus, resolveShell, shellArguments, shellPtyArguments, type ShellPolicy } from "./shell-policy.ts";
+import { ptyInputPath, readPtySize, resolvePtySize, spawnPipe, spawnPty } from "./spawn.ts";
 import {
   isTerminal,
   type Binding,
@@ -313,6 +305,7 @@ export class ShellRegistry {
       if (binding === "pipe") await this.startPipe(exec, launchParams, durable);
       else await this.startPty(exec, launchParams, durable);
     } catch (error) {
+      await this.forceKill(exec);
       await this.finalize(exec, "failed", { error: (error as Error).message });
       throw error;
     }
@@ -344,8 +337,8 @@ export class ShellRegistry {
       env: this.env,
       envOverrides: params.env,
       shell: this.shell.shell,
+      shellArgs: shellArguments(this.shell.shell, params.command),
       dir: exec.handle.log.dir,
-      combinedPath: exec.handle.log.combined,
       maxLogBytes: this.maxLogBytes,
     };
     const spawned = spawnPipe(ctx, durable);
@@ -366,8 +359,8 @@ export class ShellRegistry {
   }
 
   /**
-   * `pty` at every scope. The wrapper detaches, `script(1)` holds the PTY, the
-   * recording goes straight to the log file, and stdin is a FIFO. Nothing in the
+   * `pty` at every scope. A detached node-pty supervisor holds the PTY, the
+   * recording goes straight to the log file, and stdin is an IPC socket. Nothing in the
    * data path belongs to this process, so the execution survives Pi (R2).
    *
    * A non-workspace execution must still die with its owner, so it is given a
@@ -377,12 +370,6 @@ export class ShellRegistry {
   private async startPty(exec: Execution, params: ShellStartParams, durable: boolean): Promise<void> {
     const dir = exec.handle.log.dir;
     const size = resolvePtySize(this.env);
-    // The size is decided here because nothing inside the PTY can discover it:
-    // stdin is a FIFO, so the kernel gives the slave no size at all. The record
-    // is written by the module that owns the format, so the replay and the
-    // launcher cannot read two spellings of it.
-    writePtySize(dir, size);
-    writeWrapper(dir, "pty-launcher.sh", ptyLauncher(this.shell.shell, params.command, size));
     const ctx = {
       id: exec.handle.id,
       command: params.command,
@@ -390,11 +377,11 @@ export class ShellRegistry {
       env: this.env,
       envOverrides: params.env,
       shell: this.shell.shell,
+      shellArgs: shellPtyArguments(this.shell.shell, params.command),
       dir,
-      combinedPath: exec.handle.log.combined,
       maxLogBytes: this.maxLogBytes,
     };
-    const spawned = spawnPty(ctx, { watch: !durable });
+    const spawned = spawnPty(ctx, { watch: !durable, size });
     exec.child = spawned.child;
     exec.owner = spawned.owner;
     exec.handle.pid = spawned.child.pid;
@@ -402,6 +389,19 @@ export class ShellRegistry {
       exec.identity = processIdentity(spawned.child.pid);
       if (exec.identity) exec.identities.push(exec.identity);
       exec.handle.pgid = exec.identity?.pgid;
+    }
+    const readyPath = join(dir, "supervisor-ready.json");
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(readyPath)) {
+      const failure = readJson<{ error?: string }>(join(dir, "exit.json"));
+      if (failure) {
+        throw new Error(
+          `PTY supervisor failed before startup: ${failure.error ?? "no reason recorded"}. ` +
+            'Install a working optional node-pty dependency or use binding "pipe".',
+        );
+      }
+      if (Date.now() >= deadline) throw new Error("PTY supervisor did not start within 10 seconds");
+      await sleep(10);
     }
     spawned.child.on("error", (error) => {
       this.finalizeLater(exec, "failed", { error: error.message });
@@ -828,7 +828,7 @@ export class ShellRegistry {
   /**
    * Map a requested stream onto one this binding records.
    *
-   * A terminal binding is one stream: `script(1)` writes everything the program
+   * A terminal binding is one stream: node-pty writes everything the program
    * printed, stderr included, into the recording, and `stderr.log` stays empty. A
    * read of it returns nothing and a pattern wait spends its whole budget on a
    * file that can never grow, both without saying why. Reads and waits share this
@@ -915,7 +915,7 @@ export class ShellRegistry {
         status: exec.handle.status,
         verifiedGone: verify.gone,
         leaked: verify.gone ? undefined : verify.remaining,
-        note: verify.gone ? undefined : "cancellation could not prove the tree is gone",
+        note: verify.note ?? (verify.gone ? undefined : "cancellation could not prove the tree is gone"),
       });
     }
     return results;
@@ -925,8 +925,21 @@ export class ShellRegistry {
     // A terminal binding gets the interrupt a human would type. It reaches the
     // child through the PTY line discipline, which is the only path that also
     // works when a later Pi process owns the execution.
-    if (exec.handle.binding === "pty" && (await writeFifo(fifoPath(exec.handle.log.dir), "\u0003"))) return;
+    if (exec.handle.binding === "pty" && (await writePtyInput(this.ptyInputEndpoint(exec), "\u0003"))) return;
     signalGroup(exec.handle.pgid, "SIGTERM");
+  }
+
+  /**
+   * The input endpoint the supervisor published in `pid.json`.
+   *
+   * The name is a hash of the directory, so a second process that normalizes
+   * that path differently derives a different name and every write silently
+   * reports `wrote: false`. The published value is the authority; derivation
+   * stays only for a record that predates it.
+   */
+  private ptyInputEndpoint(exec: Execution): string {
+    const record = readJson<{ input?: string }>(join(exec.handle.log.dir, "pid.json"));
+    return record?.input ?? ptyInputPath(exec.handle.log.dir, exec.handle.id);
   }
 
   /**
@@ -1000,7 +1013,7 @@ export class ShellRegistry {
     const link = join(this.paths.workspaceDir, exec.handle.id);
     if (!existsSync(link)) {
       try {
-        symlinkSync(exec.handle.log.dir, link, "dir");
+        symlinkSync(exec.handle.log.dir, link, process.platform === "win32" ? "junction" : "dir");
       } catch {
         /* adoption also scans session directories for workspace records */
       }
@@ -1042,13 +1055,12 @@ export class ShellRegistry {
         return { id: exec.handle.id, wrote: false };
       }
     }
-    // A pty's stdin is a FIFO, so the write does not need this process to own
-    // the execution: it works from a Pi that adopted the handle after a restart.
-    const fifo = fifoPath(exec.handle.log.dir);
+    // The PTY supervisor owns its socket, so input works after adoption too.
+    const input = this.ptyInputEndpoint(exec);
     let wrote = true;
-    if (params.text) wrote = (await writeFifo(fifo, params.text)) && wrote;
+    if (params.text) wrote = (await writePtyInput(input, params.text)) && wrote;
     for (const key of params.keys ?? []) {
-      wrote = (await writeFifo(fifo, keyToBytes(key))) && wrote;
+      wrote = (await writePtyInput(input, keyToBytes(key))) && wrote;
     }
     await sleep(Math.max(0, Math.min(10_000, params.settleMs ?? 500)));
     if (params.request) this.writeRequestRecord(params.request, params.id, "send");
@@ -1182,13 +1194,11 @@ export class ShellRegistry {
       if (this.executions.has(handle.id)) continue;
       if (isTerminal(handle.status)) continue;
 
-      const exit = readJson<{ exitCode?: number | null; endedAt?: number; status?: TerminalShellStatus }>(
-        join(dir, "exit.json"),
-      );
+      const exit = readExitRecord(join(dir, "exit.json"));
       if (exit) {
-        const status: TerminalShellStatus = exit.status ?? statusFromExitRecord(exit.exitCode ?? null);
+        const status: TerminalShellStatus = exit.status ?? statusFromExitRecord(exit.exitCode, exit.signal);
         const exec = this.restoreExecution(handle, meta, dir);
-        await this.finalize(exec, status, { exitCode: exit.exitCode ?? null });
+        await this.finalize(exec, status, { exitCode: exit.exitCode, signal: exit.signal ?? null });
         finalized.push(handle.id);
         continue;
       }
@@ -1287,13 +1297,7 @@ export class ShellRegistry {
       }
       this.refreshBytesFromFiles(exec);
       this.observeReady(exec);
-      const exit = readJson<{
-        exitCode?: number | null;
-        endedAt?: number;
-        status?: TerminalShellStatus;
-        signal?: string | null;
-        error?: string;
-      }>(exitPath);
+      const exit = readExitRecord(exitPath);
       if (exit) {
         // The supervisor writes exit.json just before it exits. Do not let an
         // await or a cancellation ladder finish while that identity is live.
@@ -1301,10 +1305,9 @@ export class ShellRegistry {
           this.emit();
           return;
         }
-        const status =
-          exit.status ?? executionStatusForExit(exec.lifecycle, exit.exitCode ?? null, exit.signal ?? null);
+        const status = exit.status ?? executionStatusForExit(exec.lifecycle, exit.exitCode, exit.signal ?? null);
         this.finalizeLater(exec, status, {
-          exitCode: exit.exitCode ?? null,
+          exitCode: exit.exitCode,
           signal: exit.signal ?? null,
           error: exit.error,
         });
@@ -1428,8 +1431,15 @@ function defaultName(command: string): string {
   return first.length > 40 ? `${first.slice(0, 37)}...` : first;
 }
 
-/** A sealed exit record names an outcome even when no process classifies it. */
-function statusFromExitRecord(exitCode: number | null): TerminalShellStatus {
+/**
+ * A sealed exit record names an outcome even when no process classifies it.
+ *
+ * A record carrying a signal names a death by that signal, whatever the exit
+ * code says. Reading the code alone made adoption disagree with the live path
+ * about the same execution.
+ */
+function statusFromExitRecord(exitCode: number | null, signal?: string | null): TerminalShellStatus {
+  if (signal) return "failed";
   if (exitCode === 0) return "completed";
   if (exitCode === null) return "lost";
   return "failed";

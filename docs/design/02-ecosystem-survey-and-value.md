@@ -24,8 +24,8 @@ Every claim in this document carries a classification. **[Fact]** means the clai
 
 ### 1.2 Local Terminal & Shell Environment
 - **[Fact]** Installed tmux version: `tmux 3.8`. It is not a dependency of this project. It is listed because the comparison matrix refers to terminal multiplexers.
-- **[Fact]** `script(1)`, `setsid(1)`, `mkfifo(1)` and `stty(1)` are present (`util-linux 2.42.4`, `coreutils 9.12`). These are the only external programs the `pty` binding uses.
-- **[Fact]** Default user shell environment: `/usr/bin/nu` (Nushell). `pi-background-tasks` classifies this shell as `user-non-posix`. For command execution, `pi-async-shell` ignores ambient `$SHELL`. When `/bin/bash` exists, it runs `/bin/bash -c`. Otherwise it runs `/bin/sh -c`. `PI_ASYNC_SHELL` is the explicit override. The `pty` wrapper also pins `SHELL=/bin/sh` for the `script(1)` layer, because `script` runs its command through `$SHELL`. The POSIX set used for diagnostics is `sh`, `bash`, `dash`, `zsh`, `ksh` and `ash`. `fish` stays outside that set.
+- **[Fact]** `script(1)`, `setsid(1)`, `mkfifo(1)` and `stty(1)` are present (`util-linux 2.42.4`, `coreutils 9.12`). Until RFC 0004 these were the only external programs the `pty` binding used; it now opens the PTY with the optional native `node-pty` module and needs no external program at all.
+- **[Fact]** Default user shell environment: `/usr/bin/nu` (Nushell). `pi-background-tasks` classifies this shell as `user-non-posix`. For command execution, `pi-async-shell` ignores ambient `$SHELL`. When `/bin/bash` exists, it runs `/bin/bash -c`. Otherwise it runs `/bin/sh -c`. `PI_ASYNC_SHELL` is the explicit override. The `pty` binding starts the configured shell directly, so it inherits this policy and no longer pins `SHELL` for a wrapper layer. The POSIX set used for diagnostics is `sh`, `bash`, `dash`, `zsh`, `ksh` and `ash`. `fish` stays outside that set.
 
 ---
 
@@ -171,7 +171,9 @@ The benchmark in `bench/REPORT.md` measures a fixed field of eight background/ta
 
 ## 6. Empirical Verification of the Durable PTY Recipe
 
-The `pty` binding is built on `script(1)`, `mkfifo(1)`, `stty(1)` and Node's `detached` spawn. Each claim below was verified by running the recipe in this environment, not read from documentation:
+Superseded backend. The `pty` binding was built on `script(1)`, `mkfifo(1)`, `stty(1)` and Node's `detached` spawn; RFC 0004 replaced that wrapper with a `node-pty` supervisor. The measurements below stand as the record of that backend, and as the acceptance targets the replacement has to keep: a real terminal, a recorded geometry, a propagated exit code, ^C through the line discipline, and a master that outlives Pi. The current backend's own mechanics are in `04-runtime-architecture.md` §2.2 and `docs/implementation-notes.md` §3.
+
+Each claim below was verified by running the recipe in this environment, not read from documentation:
 
 | Claim | How it was verified | Result |
 |---|---|---|

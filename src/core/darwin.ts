@@ -55,8 +55,8 @@ export function parseLstart(raw: string): number | undefined {
  * The `lstart` field contains spaces, so the first three numeric fields are
  * parsed positionally and the rest of the line is the timestamp.
  */
-export function parsePsList(raw: string): ProcEntry[] {
-  const out: ProcEntry[] = [];
+export function parsePsList(raw: string): (ProcEntry & { pgid: number })[] {
+  const out: (ProcEntry & { pgid: number })[] = [];
   for (const line of raw.split("\n")) {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
     if (!match) continue;
@@ -155,7 +155,7 @@ export function createDarwinIdentity(exec: ExecFile = nodeExec): ContainmentIden
     return stat.start === identity.start;
   }
 
-  function listProcesses(): ProcEntry[] {
+  function listProcesses(): (ProcEntry & { pgid: number })[] {
     return parsePsList(exec("ps", ["-axo", "pid=,ppid=,pgid=,lstart="]));
   }
 

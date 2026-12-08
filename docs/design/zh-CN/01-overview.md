@@ -37,7 +37,7 @@ tracks:
 
 **一个长寿命的 broker 持有 PTY master，从而第三方可以稍后附着到同一个终端。**
 
-本项目不卖第三方附着面。它卖的是 master 活在脱离的 `script(1)` 进程里的 PTY。这足以让执行活过 Pi。这不足以让人类接管终端。这个取舍是有意的。见 R3。
+本项目不卖第三方附着面。它卖的是 master 活在脱离的监督器进程里的 PTY。这足以让执行活过 Pi。这不足以让人类接管终端。这个取舍是有意的。见 R3。
 
 ---
 
@@ -79,16 +79,16 @@ R1 最初写成“阻塞是作用域的后果”。那句话只在等待与持�
 | 绑定 | stdio | `isatty()` | Agent 可写 stdin | 第三方可附着 | PTY master 在谁手里 |
 |---|---|---|---|---|---|
 | `pipe` | 由脱离监督器持有的 OS 管道，写入 `stdout.log`、`stderr.log`、`combined.log` | 否 | 否 | 否 | ——（没有 PTY） |
-| `pty` | PTY 从端 | **是** | 是（`shell_send`，经 FIFO） | 否 | 脱离的 `script(1)` 进程 |
+| `pty` | PTY 从端 | **是** | 是（`shell_send`，经 stdin 端点） | 否 | 脱离的 `node-pty` 监督器 |
 
 ### 推导规则 R2 —— `workspace` + `pty` 可行
 
-R2 最初读到的是：“`workspace` + `pty` 不可行；PTY master 无法活过 Pi。”这个说法是错的。PTY 是内核对象，master 活在持有它的那个进程里。把它交给一个不是 Pi 的进程——脱离的 `script(1)`——PTY 就与绑了文件的管道一样活过 Pi。真正的限制是当时缺少 spawn 配方，而不是 PTY 的性质。
+R2 最初读到的是：“`workspace` + `pty` 不可行；PTY master 无法活过 Pi。”这个说法是错的。PTY 是内核对象，master 活在持有它的那个进程里。把它交给一个不是 Pi 的进程——脱离的、运行 `node-pty` 的监督器——PTY 就与绑了文件的管道一样活过 Pi。真正的限制是当时缺少 spawn 配方，而不是 PTY 的性质。
 
 配方有三部分：
 
-1. `script(1)` 把录制直接写进日志文件，所以数据路径上没有 Pi 的文件描述符。
-2. 子进程的 stdin 是一个由包装器以读写方式保持打开的 FIFO。没有写者附上时，子进程看不到 EOF。后来的 Pi 进程仍能接上一个。
+1. PTY 监督器把录制直接写进日志文件，所以数据路径上没有 Pi 的文件描述符。
+2. 子进程的输入从监督器自己持有的端点到达，不经过 Pi 的描述符。没有连接时子进程只是收不到输入，后来的 Pi 进程仍能连上同一个端点。
 3. 包装器以脱离方式启动，自成会话，Pi 退出不会给它发任何信号。
 
 同一套配方服务两个作用域。区别只在于所有者监视。`session` 执行会拿到一根来自 Pi 的管道，那根管道的 EOF 就拆掉 PTY。`workspace` 执行不拿所有者管道，所以它存活并被重认领。
@@ -104,8 +104,8 @@ R2 最初读到的是：“`workspace` + `pty` 不可行；PTY master 无法活�
 
 | 作用域 \ 绑定 | `pipe` | `pty` |
 |---|---|---|
-| **`session`** | **伴随进程。** mock server、索引器、watcher，必须活过这一轮但不该活过 Pi。无需重启即可提升到 `workspace`。 | **Agent 驱动的 TUI。** Agent 经 FIFO 交互；随 Pi 结束。无需重启即可提升到 `workspace`。 |
-| **`workspace`** | **放养批处理。** 六小时 build、训练、迁移。文件日志；活过 Pi 退出；下次启动重认领。 | **常驻终端。** 活过 Pi 退出；下次启动被重认领；Agent 仍能通过 FIFO 往里打字。 |
+| **`session`** | **伴随进程。** mock server、索引器、watcher，必须活过这一轮但不该活过 Pi。无需重启即可提升到 `workspace`。 | **Agent 驱动的 TUI。** Agent 经 stdin 端点交互；随 Pi 结束。无需重启即可提升到 `workspace`。 |
+| **`workspace`** | **放养批处理。** 六小时 build、训练、迁移。文件日志；活过 Pi 退出；下次启动重认领。 | **常驻终端。** 活过 Pi 退出；下次启动被重认领；Agent 仍能通过 stdin 端点往里打字。 |
 
 四格全部可达，没有强制改绑，也没有 broker。`turn` 存在时空间是 3 × 2。0.2.0 删掉了那一行。需要在一轮之内建立因果屏障的调用者使用 `shell_await`，而不是更窄的所有者。
 
@@ -139,7 +139,7 @@ R2 最初读到的是：“`workspace` + `pty` 不可行；PTY master 无法活�
 
 ### C5. 输出持久，并且排空永不停
 
-日志上限绝不杀死进程。它也绝不停止排空管道。Linux 管道默认只缓冲 64 KiB，超过后子进程阻塞在 `write(2)`。一个靠暂停读取实现的上限，把日志策略变成了挂起。每一次 `pipe` 执行的输出都通过脱离监督器绑定到文件，监督器继续排空，只丢弃超出上限的字节。有界写入器位于 `script(1)` 与 `pty` 录制文件之间。它同样持续读取，并且只保留达到同一上限前的前缀。
+日志上限绝不杀死进程。它也绝不停止排空管道。Linux 管道默认只缓冲 64 KiB，超过后子进程阻塞在 `write(2)`。一个靠暂停读取实现的上限，把日志策略变成了挂起。每一次 `pipe` 执行的输出都通过脱离监督器绑定到文件，监督器继续排空，只丢弃超出上限的字节。有界写入器位于监督器内的 `pty` 录制路径上。它同样持续消费，并且只保留达到同一上限前的前缀。
 
 ### C6. 身份稳定且抗 PID 复用
 
@@ -171,7 +171,7 @@ R2 最初读到的是：“`workspace` + `pty` 不可行；PTY master 无法活�
 | 把执行升级到更宽的所有者必须显式且有监督 | 同一条脉络，它存在的首要目的就是消灭 `GlobalScope.launch()`／裸 `go func()` 造成的泄漏 |
 | 取消是由进程树拥有的阶梯 | POSIX 作业控制：`setsid(2)`、进程组、`kill(-pgid)`、先 `SIGTERM` 后 `SIGKILL` |
 | 把 stdio 绑定与控制终端分离 | POSIX 作业控制与 `daemon(7)`：新会话、stdio 离开控制终端、信号处置复位 |
-| 只要持有者脱离且 stdio 绑到文件，PTY master 就能活过它的创建者 | `script(1)` 加 `setsid(2)`；`daemon(7)` 清单；以及 `dtach`、`abduco` 代表的更窄命题：PTY 可以交给后来的客户端 |
+| 只要持有者脱离且 stdio 绑到文件，PTY master 就能活过它的创建者 | `node-pty` 加上经 `setsid(2)` 脱离的进程；`daemon(7)` 清单；以及 `dtach`、`abduco` 代表的更窄命题：PTY 可以交给后来的客户端 |
 | 就绪是显式协议 | `sd_notify(READY=1)`、systemd `Type=notify` |
 | 已启动／已就绪／仍存活是三个问题 | Kubernetes `startupProbe`／`readinessProbe`／`livenessProbe` |
 | 不要轮询，等待事件 | `etcd` watch、Kubernetes watch、以及 Pi 自己的 `agent_settled` 边界 |
@@ -190,7 +190,7 @@ R2 最初读到的是：“`workspace` + `pty` 不可行；PTY master 无法活�
 
 1. 早先的 2×2 已取消。它的纵轴把 PTY 语义与跨进程持久化捆在一起，由此得出了“持久化必须依赖某个载体进程”这条错误规则。持久化现在是 `scope: workspace`，对 `pipe` 绑定同样可用，而后者才是常见情况。
 2. 横轴不再独立。所有权决定阻塞方式（R1）。“阻塞与非阻塞”现在是被推导的，不是被选择的。
-3. PTY 与多路复用器已分离。`pty` 是用 `script(1)` 就能拿到的内核设施，在任何作用域都不需要 broker。
+3. PTY 与多路复用器已分离。`pty` 是脱离进程里用 `node-pty` 就能拿到的内核设施，在任何作用域都不需要 broker。
 4. 就绪、期望式提示交互、`lost` 状态、抗 PID 复用的身份都已升为一等公民。先例表显示它们各自都是上一稿漏掉的常规实践。
 5. **等待与所有权现在是两个问题**（C9、修正后的 R1），**一个工作区只有一个写者**（C10）。两条都来自阅读 `@earendil-works/pi-durable`，而它不是本项目支持的宿主。翻译成 `pi-coding-agent` 术语的过程见 `05-durability-and-containment.md`。
 6. **词汇统一到一处**（`00-terminology.md`），文档重新编号为 `00` 至 `06`。`carrier` 已作为术语废弃，`03-carrier-and-runtime-architecture.md` 现名 `04-runtime-architecture.md`。改名记录见 `05-durability-and-containment.md` §8，旧链接因此有据可查。

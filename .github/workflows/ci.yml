@@ -61,6 +61,27 @@ jobs:
       - name: Check the published tarball
         run: pnpm pack --dry-run
 
+  windows:
+    name: Windows smoke (Node 22.19)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.19.0'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Windows portability and runtime smoke
+        run: >-
+          node --test --test-concurrency=1 --test-reporter=tap --test-timeout=120000
+          tests/platform.test.ts tests/shell-policy.test.ts tests/windows-paths.test.ts
+          tests/win32.test.ts tests/records.test.ts tests/pty.test.ts
+          tests/pty-durability.test.ts tests/windows-smoke.test.ts
+      - run: pnpm pack --dry-run
+
   # The feedback subsystem's mutation gate. `scripts/feedback-mutation.mjs`
   # copies src/ and tests/ into a temporary directory and rewrites one line per
   # mutant; a survivor names a rule the suite does not actually pin, and a

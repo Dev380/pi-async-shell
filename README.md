@@ -8,7 +8,7 @@ Supervised async, background, and interactive shell executions for Pi. Start a d
 
 [中文说明](README.zh-CN.md)
 
-Status: beta · 0.x, so the API can change in a minor release · Linux and macOS · Windows not yet supported.
+Status: beta · 0.x, so the API can change in a minor release · Linux, macOS, and Windows (phase 1).
 
 ## Why `scope` × `binding` instead of "background"?
 
@@ -36,11 +36,15 @@ Every row below comes from [`bench/REPORT.md`](bench/REPORT.md) (`node bench/run
 | **Recover log output after Pi is killed & restarted** | Lost (`0/40` lines) | **Recovered `40/40` lines** (`scope: "workspace"`) | **All 8 lose everything (`0/40` lines)** |
 | **Cancel a runaway process tree cleanly** | Only on turn abort | **Signal ladder + no tracked process survived, log kept** | 1 has no cancel tool; 1 loses all output on cancel |
 
+These measurements come from the Linux run recorded in the report. In particular, the process-tree containment result is POSIX-only, not Windows verification. Windows phase 1 verifies only observed processes; a detached descendant can survive.
+
 See [bench/REPORT.md](bench/REPORT.md) for the full reproduction methodology, per-package numbers, and capability matrix.
 
 ## Install & try in 30 seconds
 
-Requirements: Linux or macOS, Node.js 22.19 or later, and Pi. PTY commands also use `script(1)`, `mkfifo(1)`, and `stty(1)`, and are Linux-only in this release; macOS supports the `pipe` binding while the `node-pty` backend is designed in `docs/rfcs/0002-node-pty-pty-backend.md`.
+Requirements: Linux, macOS, or Windows, Node.js 22.19 or later, and Pi. The `pty` binding uses the optional `node-pty` dependency on all three platforms. If no working native backend is available, starting a `pty` reports a capability error and `pipe` remains available.
+
+Windows phase 1 uses Git Bash as its command dialect, resolved from `PI_ASYNC_SHELL`, the standard Git for Windows installation, or `PATH`. PowerShell and `cmd.exe` are last-resort fallbacks, not POSIX-compatible dialects. Windows cancellation uses the observable parent/child tree and `taskkill /T /F`; `verifiedGone` covers observed processes only, so a detached descendant can survive. No successful real-Windows verification run is recorded here.
 
 ```sh
 pi -e npm:pi-async-shell         # try in a single session (trying it never hurts XD)
@@ -116,8 +120,8 @@ A wait that expires kills nothing. The result note says whether a completion eve
 | `shell_await` | Wait for exit, a `$PI_ASYNC_SHELL_EXEC_DIR/ready` marker, or an output regular expression. |
 | `shell_read` | Read `tail`, `head`, `offset`, `grep` hits, or a bounded `all` view from `combined`, `stdout`, `stderr`, or `ptyView`. |
 | `shell_promote` | Upgrade live `session` work to `workspace` ownership without respawning or losing logs. |
-| `shell_send` | Write text or key chords (`Enter`, `Ctrl+C`, arrows, etc.) to a `pty` through its durable stdin FIFO. |
-| `shell_cancel` | Run the graceful-to-force signal ladder and verify that the entire process tree is gone. |
+| `shell_send` | Write text or key chords (`Enter`, `Ctrl+C`, arrows, etc.) to a `pty` through its durable stdin socket (a named pipe on Windows). |
+| `shell_cancel` | Run the graceful-to-force cancellation ladder. On POSIX, verify that the process tree is gone; on Windows, verify observed processes and report the weaker containment guarantee. |
 | `shell_status` | Inspect one handle or all active handles (point-in-time snapshot, not a polling primitive). |
 
 ## The 2 × 2 execution space: ownership × I/O

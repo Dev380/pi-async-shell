@@ -34,6 +34,13 @@ export interface FenceOptions {
   signal?: NodeJS.Signals;
 }
 
+interface ContainmentOptions {
+  processGroups?: boolean;
+  postKill?: (roots: readonly ProcessIdentity[]) => void;
+  verificationNote?: string;
+  refresh?: () => void;
+}
+
 export interface FenceResult {
   ok: boolean;
   remaining: number[];
@@ -43,6 +50,7 @@ export interface FenceResult {
 export interface VerifyResult {
   gone: boolean;
   remaining: number[];
+  note?: string;
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -64,7 +72,7 @@ export function sleep(ms: number): Promise<void> {
  * The platform supplies the process view. Linux reads procfs; macOS reads one
  * `ps` snapshot and `ps -E`. The algorithm is identical.
  */
-export function createContainment(identity: ContainmentIdentity): {
+export function createContainment(identity: ContainmentIdentity, platform: ContainmentOptions = {}): {
   fence(options: FenceOptions): Promise<FenceResult>;
   signalGroup(pgid: number | undefined, signal: NodeJS.Signals): boolean;
   verifyGone(
@@ -79,6 +87,7 @@ export function createContainment(identity: ContainmentIdentity): {
     const signal = options.signal ?? "SIGKILL";
     let rounds = 0;
     let remaining: number[] = [];
+    const roots = [...options.identities];
 
     while (Date.now() < deadline) {
       rounds += 1;
@@ -86,7 +95,6 @@ export function createContainment(identity: ContainmentIdentity): {
       for (const pid of identity.taggedPids(options.tag)) {
         candidates.set(pid, identity.processIdentity(pid));
       }
-      const roots = [...options.identities];
       for (const pid of identity.descendantsOf(roots)) {
         if (!candidates.has(pid)) candidates.set(pid, identity.processIdentity(pid));
       }
@@ -106,6 +114,20 @@ export function createContainment(identity: ContainmentIdentity): {
       }
 
       remaining = [];
+      if (platform.postKill) {
+        const live = [...candidates.values()].filter(
+          (candidate): candidate is ProcessIdentity => Boolean(candidate && identity.identityAlive(candidate)),
+        );
+        if (live.length === 0) return { ok: true, remaining: [], rounds };
+        // Remember observed descendants in case an ancestor exits first.
+        for (const candidate of live) {
+          if (!roots.some((root) => root.pid === candidate.pid && root.start === candidate.start)) roots.push(candidate);
+        }
+        remaining = live.map(({ pid }) => pid);
+        platform.postKill(roots);
+        await sleep(pollMs);
+        continue;
+      }
       for (const [pid, captured] of candidates) {
         const current = identity.readProcess(pid);
         if (!current || current.state === "Z" || current.state === "X") continue;
@@ -128,7 +150,7 @@ export function createContainment(identity: ContainmentIdentity): {
 
   /** Signal a process group, refusing the values that would hit our own group. */
   function signalGroup(pgid: number | undefined, signal: NodeJS.Signals): boolean {
-    if (!pgid || pgid <= 1) return false;
+    if (platform.processGroups === false || !pgid || pgid <= 1) return false;
     if (pgid === process.pid) return false;
     if (pgid === identity.pgidOf(process.pid)) return false;
     try {
@@ -145,6 +167,7 @@ export function createContainment(identity: ContainmentIdentity): {
     identities: readonly ProcessIdentity[],
     groups: readonly ProcessGroupRef[] = [],
   ): Promise<VerifyResult> {
+    platform.refresh?.();
     const alive = new Set<number>();
     for (const pid of identity.taggedPids(tag)) {
       const stat = identity.readProcess(pid);
@@ -161,7 +184,7 @@ export function createContainment(identity: ContainmentIdentity): {
     for (const known of identities) {
       if (identity.identityAlive(known)) alive.add(known.pid);
     }
-    return { gone: alive.size === 0, remaining: [...alive] };
+    return { gone: alive.size === 0, remaining: [...alive], ...(platform.verificationNote ? { note: platform.verificationNote } : {}) };
   }
 
   return { fence, signalGroup, verifyGone };

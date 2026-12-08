@@ -194,7 +194,7 @@ interface ShellReadResult {
 }
 ```
 
-`pipe` 执行有独立的 `stdout.log`、`stderr.log` 与 `combined.log`。如果 `workspace` 的 `pipe` 执行所请求的 `stdout` 或 `stderr` 文件为空，`shell_read` 会返回 `combined` 并附注。监督器仍为两个作用域写出独立文件。`pty` 执行把两个流合并进一份录制。`stdout.log` 与 `ptyView.log` 是指向 `combined.log` 的链接，因此读取 `stderr` 会报告它已合并。`pipe` 句柄上的 `ptyView` 回退到 `combined` 并附注。
+`pipe` 执行有独立的 `stdout.log`、`stderr.log` 与 `combined.log`。如果 `workspace` 的 `pipe` 执行所请求的 `stdout` 或 `stderr` 文件为空，`shell_read` 会返回 `combined` 并附注。监督器仍为两个作用域写出独立文件。`pty` 执行把两个流合并进一份录制。它的 `stdout` 与 `ptyView` 流名映射到 `combined.log`，而不是第二个文件，因此读取 `stderr` 会报告它已合并。`pipe` 句柄上的 `ptyView` 回退到 `combined` 并附注。
 
 ### 3.4 `shell_promote`
 
@@ -212,7 +212,7 @@ interface ShellPromoteParams {
 
 提升是单向的，运行时把它记录在持久元数据中。已落定的执行不再可提升。`to: "workspace"` 是这次移动，省略 `to` 的调用执行同一次移动。设计不提供降级，因为事后收窄所有权需要重建模型要维护的不变量。`to: "session"` 曾经对已经是 `session` 的执行被当作无操作接受；它命名了一个提升从未有过的方向，现已退役。schema 只提供 `"workspace"`，仍请求 `"session"` 的调用方会得到原因，而不是静默成功（[ADR 0006](../../adr/0006-retire-session-promotion.md)）。要停止已提升的执行，使用 `shell_cancel`。
 
-提升对两种绑定都无损。执行保留同一个进程、同一批日志文件与同一个 pid。运行时释放 fd 3 所有者监视，写入工作区链接，并在元数据中持久化 `scope: "workspace"`。运行时不重启任何东西。转换时不会丢字节。
+提升对两种绑定都无损。执行保留同一个进程、同一批日志文件与同一个 pid。运行时释放监督器 stdin 上的所有者监视，写入工作区链接，并在元数据中持久化 `scope: "workspace"`。运行时不重启任何东西。转换时不会丢字节。
 
 ### 3.5 `shell_cancel`
 
@@ -225,11 +225,11 @@ interface ShellCancelParams {
 }
 ```
 
-它只在树缺席被*验证*之后才返回，而不是仅仅发过信号。验证失败会以 `failed` 加后代泄漏诊断呈现。取消本进程不拥有的执行会返回 `verifiedGone: true` 并附注没有可取消的东西。陌生进程收不到任何信号。
+POSIX 上，它只在进程树缺席被*验证*之后才返回，而不是仅仅发过信号。Windows 上，`verifiedGone` 只覆盖父子闭包可见的进程，结果附注会说明脱离的后代可能存活。验证失败会以 `failed` 加后代泄漏诊断呈现。取消本进程不拥有的执行会返回 `verifiedGone: true` 并附注没有可取消的东西。陌生进程收不到任何信号。
 
 ### 3.6 `shell_send`
 
-它向 `pty` 执行的 stdin FIFO 写入。它在 `pipe` 上拒绝，执行落定后也拒绝。写入不要求调用进程拥有执行。因此从重启后认领句柄的 Pi 里也能工作。
+它通过 stdin IPC 端点向 `pty` 监督器写入：POSIX 上是 Unix domain socket，Windows 上是命名管道。它在 `pipe` 上拒绝，执行落定后也拒绝。写入不要求调用进程拥有执行。因此从重启后认领句柄的 Pi 里也能工作。
 
 ```ts
 interface ShellSendParams {
@@ -243,7 +243,7 @@ interface ShellSendParams {
 }
 ```
 
-`wrote: false` 意味着字节没有到达子进程。要么 FIFO 还没有读者，要么该 request id 已经发送过一次。返回的 `screen` 是 `settleMs` 之后的 `ptyView` 渲染结果。它是便利，不是契约。
+`wrote: false` 意味着监督器没有确认这些字节。端点可能不可用、写入可能超时，也可能是该 request id 已经发送过一次。返回的 `screen` 是 `settleMs` 之后的 `ptyView` 渲染结果。它是便利，不是契约。
 
 `shell_send` 加 `shell_await(until: {kind: "pattern", since: "now"})` 是 `expect` 循环的手工形式。成熟形态是一串 `(pattern, response)` 步骤。0.2.0 不提供它，原因有二。它严格增加工具面，而可达行为相同。声明式规格里的错误模式会静默失败。await 里的错误模式会产生 Agent 看得见的超时。
 

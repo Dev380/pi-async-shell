@@ -24,8 +24,8 @@ tracks:
 
 ### 1.2 本机终端与 Shell 环境
 - **[事实]** 已安装 tmux 版本：`tmux 3.8`。它不是本项目的依赖。列出它是因为比较矩阵提到终端多路复用器。
-- **[事实]** `script(1)`、`setsid(1)`、`mkfifo(1)` 与 `stty(1)` 均存在（`util-linux 2.42.4`、`coreutils 9.12`）。它们是 `pty` 绑定唯一使用的外部程序。
-- **[事实]** 默认用户 shell 环境：`/usr/bin/nu`（Nushell）。`pi-background-tasks` 把该 shell 分类为 `user-non-posix`。在执行命令时，`pi-async-shell` 忽略环境 `$SHELL`。存在 `/bin/bash` 时，它运行 `/bin/bash -c`。否则它运行 `/bin/sh -c`。`PI_ASYNC_SHELL` 是显式覆盖。`pty` 包装器还为 `script(1)` 这一层固定 `SHELL=/bin/sh`，因为 `script` 通过 `$SHELL` 运行命令。用于诊断的 POSIX 集合是 `sh`、`bash`、`dash`、`zsh`、`ksh` 与 `ash`。`fish` 在该集合之外。
+- **[事实]** `script(1)`、`setsid(1)`、`mkfifo(1)` 与 `stty(1)` 均存在（`util-linux 2.42.4`、`coreutils 9.12`）。在 RFC 0004 之前它们是 `pty` 绑定唯一使用的外部程序；现在它用可选的原生 `node-pty` 模块打开 PTY，不需要任何外部程序。
+- **[事实]** 默认用户 shell 环境：`/usr/bin/nu`（Nushell）。`pi-background-tasks` 把该 shell 分类为 `user-non-posix`。在执行命令时，`pi-async-shell` 忽略环境 `$SHELL`。存在 `/bin/bash` 时，它运行 `/bin/bash -c`。否则它运行 `/bin/sh -c`。`PI_ASYNC_SHELL` 是显式覆盖。`pty` 绑定直接启动配置的 shell，因此沿用同一策略，不再为包装层固定 `SHELL`。用于诊断的 POSIX 集合是 `sh`、`bash`、`dash`、`zsh`、`ksh` 与 `ash`。`fish` 在该集合之外。
 
 ---
 
@@ -171,7 +171,9 @@ tracks:
 
 ## 6. 持久 PTY 配方的实证验证
 
-`pty` 绑定建立在 `script(1)`、`mkfifo(1)`、`stty(1)` 与 Node 的 `detached` spawn 之上。下表中的每条主张都在本环境实际运行配方验证过，不是从文档读取：
+已废弃的后端。`pty` 绑定原本建立在 `script(1)`、`mkfifo(1)`、`stty(1)` 与 Node 的 `detached` spawn 之上；RFC 0004 用一个 `node-pty` 监督器替换了那套包装器。下表的度量是该后端的记录，也是替换实现必须保住的目标：真实终端、被记录的尺寸、传递的退出码、经行规程的 ^C，以及活过 Pi 的 master。当前后端的机制见 `04-runtime-architecture.md` §2.2 与 `docs/implementation-notes.md` §3。
+
+下表中的每条主张都在本环境实际运行配方验证过，不是从文档读取：
 
 | 主张 | 验证方式 | 结果 |
 |---|---|---|

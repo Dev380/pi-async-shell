@@ -42,12 +42,13 @@ This document records what the code does and the decisions that are easy to get 
 | Phase (from `04-runtime-architecture.md` §8) | State |
 |---|---|
 | Phase 1 — registry, `pipe`, `session` scope, log manager, await, cancel, containment, reload handoff | Implemented |
-| Phase 2 — `pty`, `shell_send`, ready marker and pattern waits, the durable FIFO recipe, `ptyView` | Implemented |
+| Phase 2 — `pty`, `shell_send`, ready marker and pattern waits, the durable socket recipe, `ptyView` | Implemented |
 | Phase 3 — `workspace` scope, re-adoption, `lost`, writer lock, GC, `/async-shell` | Implemented |
 | 0.2.0 — universal pipe supervisor, lossless promotion, Linux/procfs guards, credential filter, ready marker, partial-line patterns | Implemented |
 | Unreleased — deterministic friction observer, deferred opt-in, zero-payload card, `gh` delivery, `/async-shell-feedback` | Implemented |
 | Unreleased — incident-anchored cards, recovery-aware fallback, failure classification, wait facts in a trace | Implemented |
 | Unreleased — macOS support through capability-selected identity and containment, Node-written pid.json, portable timestamps | Implemented |
+| Unreleased — node-pty on Linux, macOS, and Windows, socket-based PTY input, stdin owner watches, Windows phase 1 | Implemented; no real-Windows acceptance result recorded |
 
 Layout:
 
@@ -55,23 +56,25 @@ Layout:
 src/extension.ts            Pi wiring: 7 tools, lifecycle hooks, /async-shell, footer status
 src/presentation.ts         every string a person or a model reads back, types only below it
 src/core/registry.ts        handles, scopes, waiters, completion, cancel ladder, adoption, GC
-src/core/spawn.ts           the two spawn recipes, the PTY wrapper, environment filtering
-src/core/pipe-supervisor.mjs detached pipe owner: file logs, cap, fd 3 watch, exit record
-src/core/pid-json.mjs       pty wrapper identity writer through the shared platform module
-src/core/recording-writer.mjs bounded pty recording: drain, append to the cap, drop the rest
-src/core/records.ts         atomic JSON, log deltas, the stdin FIFO, a replay key's file name
+src/core/spawn.ts           supervisor launch, environment filtering, PTY geometry and IPC paths
+src/core/pipe-supervisor.mjs detached pipe owner: file logs, cap, stdin watch, exit record
+src/core/pty-supervisor.mjs  detached node-pty owner: recording, socket input, exit record
+src/core/supervisor-control.mjs shared identity, stdin owner watch, and platform cancellation
+src/core/recording-writer.mjs bounded pty recording: consume, append to the cap, drop the rest
+src/core/records.ts         atomic JSON, log deltas, the stdin IPC client, a replay key's file name
 src/core/log-manager.ts     durable output, sparse line index, drain-not-kill cap, read modes
 src/core/utf8.ts            where a byte window may end
 src/core/keys.ts            key names to the bytes a terminal would have sent
 src/core/pattern.ts         the bounded pattern compiler shared by grep and await
 src/core/screen.ts          terminal replay: escape parsing, cursor addressing, viewport
-src/core/platform.ts        capability values (procfs, signals, pty) and assertSupported
+src/core/platform.ts        capability values (procfs, signals, pty, ipc, identity) and assertSupported
 src/core/linux.ts           procfs identity and containment implementation
 src/core/darwin.ts          sysctl/ps identity and containment implementation
+src/core/win32.ts           CIM identity, ppid-only containment, and taskkill implementation
 src/core/containment.ts     portable facade over the selected platform fence
 src/core/containment-core.ts shared tag + identity + group fence algorithm
 src/core/identity.ts        portable facade over the selected platform identity
-src/core/shell-policy.ts    /bin/bash then /bin/sh, PI_ASYNC_SHELL override, prompt line
+src/core/shell-policy.ts    POSIX and Windows shell resolution, dialect arguments, pipeline status
 src/core/readiness.ts       the $PI_ASYNC_SHELL_EXEC_DIR/ready marker
 src/core/paths.ts           registry layout, .gitignore, garbage collection
 src/core/reload-hub.ts      process-global /reload handoff slot with a claim deadline
@@ -93,6 +96,8 @@ pnpm typecheck               # tsc --noEmit
 pnpm test                    # node --test --test-concurrency=1 tests/
 pnpm bench                   # writes bench/REPORT.md and bench/out/results.json
 ```
+
+Windows parser and path tests use injected fixtures and run on any host. `tests/windows-smoke.test.ts` runs its owner-exit, adoption, cancellation, and ConPTY cases only on `win32`. This document does not record a successful real-Windows run or Windows-specific ConPTY fixtures. Those remain acceptance evidence, not a claim inferred from POSIX results.
 
 Contract-to-evidence map:
 
@@ -116,7 +121,8 @@ Contract-to-evidence map:
 | `/reload` handoff | `reload.test.ts` ("a claimed registry keeps its live handles across the reload"), `extension-e2e.test.ts` ("/reload hands live handles to the new activation") |
 | Session isolation | `extension-e2e.test.ts` ("a disposed session cannot deliver completions into its replacement") |
 | GC safety | `maintenance.test.ts` ("GC removes expired terminal history but never running or current-session records", "GC count eviction keeps the newest terminal records and observes a grace period", "registry initialization creates a non-destructive gitignore") |
-| Shell policy, credential filter, platform capabilities | `maintenance.test.ts` ("the default command shell is bash, not the ambient non-POSIX login shell", "sensitive ambient variables are filtered and explicit env values win", "platform capabilities select the supported implementation"), `platform.test.ts` ("darwin boot id parses sysctl kern.boottime", "darwin process table parses one ps snapshot") |
+| Shell policy, credential filter, platform capabilities | `maintenance.test.ts` ("the default command shell is bash, not the ambient non-POSIX login shell", "sensitive ambient variables are filtered and explicit env values win", "platform capabilities select the supported implementation"), `platform.test.ts` ("darwin boot id parses sysctl kern.boottime", "darwin process table parses one ps snapshot"), `win32.test.ts` (CIM fixture parsing), `windows-paths.test.ts` (junction target normalization) |
+| Windows runtime acceptance | `windows-smoke.test.ts` runs owner-exit, adoption, cancellation, and ConPTY smoke cases only on Windows; no passing real-Windows result is recorded here |
 | Log reads | `log-manager.test.ts` (index and rebuild, head, tail, offset by line and byte, disjoint grep, maxBytes, ANSI, UTF-8 paging, screen reads, empty log) |
 
 ---
@@ -127,13 +133,13 @@ Contract-to-evidence map:
 
 The first design gave `session` pipes an in-process tee and only `workspace` pipes a file. That made promotion impossible for the default binding. A live process's descriptors cannot be rebound. A promoted pipe would have kept writing into a pipe whose reader died with Pi.
 
-0.2.0 makes the detached pipe supervisor universal. At both scopes the child's stdout and stderr are pipes owned by `pipe-supervisor.mjs`, which writes `stdout.log`, `stderr.log` and `combined.log`. The only scope difference is the fd 3 owner watch. Promotion writes `release\n` into that watch, and the supervisor stops watching without touching the command. The same process, pid and files continue. No byte is lost at the transition.
+0.2.0 makes the detached pipe supervisor universal. At both scopes the child's stdout and stderr are pipes owned by `pipe-supervisor.mjs`, which writes `stdout.log`, `stderr.log` and `combined.log`. The only scope difference is the owner watch on the supervisor's stdin. Promotion writes `release\n` into that watch, and the supervisor stops watching without touching the command. The same process, pid and files continue. No byte is lost at the transition.
 
 Evidence: `pty-durability.test.ts` — "a promoted default pipe survives the Pi that promoted it". `registry.test.ts` — "promotion widens default pipe and pty sessions to workspace".
 
 ### 3.2 `ptyView` is a rendered screen, and the runtime writes the recording
 
-util-linux 2.42 `script` writes localized start/done headers into its typescript file even with `-q`. The runtime passes `/dev/null` as that file and binds `script`'s own stdout to `combined.log`, so the headers never reach the log. `stdout.log` and `ptyView.log` are symlinks to that one recording: a PTY merges both streams, so three names for one file is the honest layout.
+`pty-supervisor.mjs` owns the terminal through `node-pty` and passes each `onData` chunk to the bounded recording writer for `combined.log`. A PTY merges stdout and stderr, so the log manager maps the `stdout` and `ptyView` stream names to that same recording instead of creating symlinks. `stderr` reads and waits also map to `combined` and say so.
 
 `shell_read({ stream: "ptyView" })` returns the viewport instead of those bytes. It replays the tail of the recording through the screen model in `src/core/screen.ts`. A carriage return overwrites the line. Cursor addressing redraws in place. An erased line is gone. Output that scrolled past the height is out of view. A prompt that was drawn forty times answers "what is on the screen" with one frame. The raw stream is still available as `combined`.
 
@@ -141,21 +147,21 @@ The replay reports what it did. It covers the tail of the recording, so a read w
 
 The model covers the sequences a terminal UI emits (CR, LF, BS, TAB, CSI cursor motion and erase). It also covers line and character insertion and deletion, and save/restore. It consumes the rest without printing it. The model omits wide characters and the alternate screen buffer. §4 lists both.
 
-### 3.3 `script(1)` runs its command through `$SHELL`
+### 3.3 `node-pty` runs the configured shell directly
 
-On this machine `$SHELL` is Nushell, so `script -c "<posix command>"` would hand a POSIX script to a non-POSIX parser. The PTY recipe generates a launcher that embeds the command and runs `script -c "sh <launcher>"`. `script` never parses the command itself. The launcher then runs the configured command shell (`/bin/bash` by default, or `PI_ASYNC_SHELL`).
+The PTY supervisor passes the resolved shell and its dialect-specific argument array to `pty.spawn`. No ambient `$SHELL`, generated launcher, or second command parser sits between the runtime and the command. The supervisor loads the optional native module itself, so a missing or incompatible backend fails that one `pty` request through the startup handshake, never loads native code into Pi, and leaves `pipe` available.
 
 ### 3.4 `combined.log` has one writer per binding
 
-A `pipe` execution's combined log is the supervisor's arrival-order tee of stdout and stderr, which is the ordering a terminal would show. A `pty` execution's combined log is the `script(1)` recording, which carries CRLF and echoed input. Both are observations of one stream, not a second source of truth. `shell_read` normalizes CRLF for a line-oriented read.
+A `pipe` execution's combined log is the supervisor's arrival-order tee of stdout and stderr, which is the ordering a terminal would show. A `pty` execution's combined log is the `node-pty` recording, which carries terminal control sequences, CRLF where the backend emits it, and echoed input. Both are observations of one stream, not a second source of truth. `shell_read` normalizes CRLF for a line-oriented read.
 
 ### 3.5 The ready marker needs a path the program can write
 
 The convention is `$PI_ASYNC_SHELL_EXEC_DIR/ready`, so every spawn exports `PI_ASYNC_SHELL_EXEC_DIR` (and `PI_ASYNC_SHELL_EXEC` for containment). A program writes `touch "$PI_ASYNC_SHELL_EXEC_DIR/ready"`, and the registry observes it on the next poll or await. Without the variable the convention would be unusable from a command that does not know its own execution directory.
 
-### 3.6 The shell policy is fixed, with one explicit override
+### 3.6 The shell policy selects a dialect explicitly
 
-When the environment sets `PI_ASYNC_SHELL`, `resolveShell` returns that value. Otherwise it returns the first of `/bin/bash` and `/bin/sh` that exists. The runtime ignores ambient `$SHELL`. A login shell is not necessarily a POSIX script interpreter. Inheriting Nushell here would change the command language silently. The `shell_start` description carries the chosen shell and its origin. The POSIX shell set excludes `fish`. Diagnostics classify an explicit `PI_ASYNC_SHELL=fish` as non-POSIX.
+When the environment sets `PI_ASYNC_SHELL`, `resolveShell` returns that value. On POSIX it otherwise selects `/bin/bash` and then `/bin/sh`, ignoring ambient `$SHELL`. On Windows it probes the standard Git Bash installation and `bash.exe` on `PATH` before last-resort PowerShell and `cmd.exe` candidates. Git Bash is the phase 1 Windows dialect. PowerShell receives an encoded command and an explicit exit-status handoff; PowerShell and `cmd.exe` report `exitSource: "last-command"`, never `pipefail`. The `shell_start` description carries the chosen shell and its origin. The POSIX shell set excludes `fish`, and diagnostics classify an explicit `PI_ASYNC_SHELL=fish` as non-POSIX.
 
 Evidence: `maintenance.test.ts` — "the default command shell is bash, not the ambient non-POSIX login shell".
 
@@ -171,11 +177,13 @@ Evidence: `extension-e2e.test.ts` — "three completions coalesce into one messa
 
 The design describes a list plus per-handle actions. 0.2.0 renders the list through `ctx.ui.notify` and offers `read tail` / `cancel` through `ctx.ui.select`, plus the `run`, `cancel`, and `read` subcommands. The footer status widget matches the design. A full overlay would be presentation work that does not change any contract.
 
-### 3.9 The `pty` recipe is detached, file-bound and FIFO-fed
+### 3.9 The `pty` recipe is detached, file-bound and socket-fed
 
 The first `pty` recipe spawned `script` with three pipes owned by Pi. That made the PTY a child of the Pi process in every way that matters. A `kill -9` left `script` and its grandchild alive with their output silently discarded. No later Pi process could reach them. The old design text turned that accident into a rule ("a PTY master cannot outlive Pi"), which was wrong.
 
-The recipe now binds `script`'s stdout to a bounded writer that writes `combined.log`. The child gets a FIFO for stdin, held open read-write by the wrapper. The whole tree runs in its own session. Nothing in the data path belongs to Pi. The execution therefore survives a hard exit, and a later Pi process can still type into it. Two details separate working from silently broken. The launcher applies the size recorded at spawn time (`stty rows/cols`), because a FIFO stdin leaves the slave at `0 0`. The backgrounded `script` job resets SIGINT/SIGQUIT, because a background job inherits them ignored and ^C would otherwise never reach the child.
+The detached `pty-supervisor.mjs` now owns the terminal through `node-pty`, writes `pid.json` through the shared identity module, and seals `exit.json` from the PTY exit event. Its `onData` callback feeds the bounded `combined.log` writer. Nothing in the data path belongs to Pi, so a workspace execution survives a hard exit and can be adopted later.
+
+Input uses a `net` server in the supervisor. The endpoint is `stdin.sock` on POSIX, with a short temporary-directory fallback for long socket paths, or an execution-scoped `\\.\pipe\pi-async-shell-...` name on Windows. `shell_send` connects with a write timeout and waits for the supervisor's acknowledgement. The old FIFO, nonblocking-open loop, generated shell wrapper and launcher, fd 3/fd 4 plumbing, and `stty` call are gone. Geometry is a `node-pty` constructor argument recorded in `pty-size`, so replay still uses the child's dimensions. Both bindings use the same supervisor-stdin owner watch as the pipe path.
 
 ### 3.10 Adoption requires the writer lock
 
@@ -219,26 +227,13 @@ The timeout advice answers capability rather than duration. `shell_await` reads 
 
 Evidence: `extension-e2e.test.ts` — "oversized wait and inline-settle values are clamped with a visible note", "an expired wait ends the turn only when completion can resume it".
 
-### 3.16 A terminal keeps the signal dispositions its command was born with
+### 3.16 A terminal no longer inherits a shell wrapper's signal dispositions
 
-The PTY wrapper runs `script(1)` in the foreground. That placement is the whole
-mechanism, not a style choice. POSIX sets SIGINT and SIGQUIT to `SIG_IGN` in the
-child of an asynchronous list, and a non-interactive shell cannot reset a signal
-it inherited as ignored: in `dash`, which is `/bin/sh` on Debian and Ubuntu,
-`trap - INT QUIT` is a no-op. A backgrounded `script` therefore hands every
-process under the terminal an `^C` it cannot take. The byte still travels: it
-reaches the line discipline, the recording shows the echoed `^C`, and the
-foreground process group stays alive. A graceful cancel then has nothing left but
-the grace period, so it always costs the full `graceMs` before the escalation.
+The removed POSIX wrapper created a signal-disposition trap: a shell could start its terminal process as an asynchronous job, which POSIX starts with SIGINT and SIGQUIT ignored. A non-interactive shell cannot reliably reset dispositions inherited that way, so an echoed `^C` could appear in the recording without interrupting the foreground command.
 
-Only the owner watcher is asynchronous now. It runs `kill` and nothing else, so
-the disposition it inherits cannot reach a command. The wrapper traps SIGTERM so
-that a group signal cannot take it down before it seals `exit.json`; a trap does
-not propagate to children, which keep the default. The watcher is stopped with
-SIGKILL rather than SIGTERM, because SIGTERM is the signal that means "the owner
-is gone", and a cleanup that used it once looked exactly like owner loss.
+`pty-supervisor.mjs` now calls `node-pty` directly. No intermediate asynchronous shell job sets the command's dispositions. `shell_send` still encodes Ctrl+C as `0x03` and delivers it through the input socket. After the grace period, cancellation enters the platform fence: POSIX can signal process groups, while Windows uses the observable descendant tree and `taskkill /T /F`. The Windows smoke test covers terminal input and rendered output only when it runs on Windows; this document does not claim that result.
 
-Evidence: `pty.test.ts` — "a pty does not hand its command an ignored SIGINT", "a pty cancel interrupts the terminal instead of waiting out the grace period"; `pty-durability.test.ts` — "a workspace pty survives a hard Pi exit and is re-adopted".
+Evidence: `pty.test.ts` — "a pty does not hand its command an ignored SIGINT", "a pty cancel interrupts the terminal instead of waiting out the grace period"; `pty-durability.test.ts` — "a workspace pty survives a hard Pi exit and is re-adopted". These are POSIX regression references, not real-Windows evidence.
 
 ### 3.17 A record is only replayed for the key and the tool that wrote it
 
@@ -252,20 +247,11 @@ start record must never answer for a keystroke.
 
 Evidence: `registry.test.ts` — "two request keys that sanitize alike stay two executions"; `pty.test.ts` — "a start request key and a send request key are separate namespaces".
 
-### 3.18 A pty recording is bounded by a writer, not by `script(1)`
+### 3.18 A pty recording is bounded inside its supervisor
 
-`script(1)` used to write the recording into `combined.log` itself, so the file
-grew for as long as the terminal ran. util-linux has a limit of its own, and it
-was measured before it was rejected: `--output-limit` ends the session at the
-limit, so the command dies with the recording and the exit code reports a full
-disk as a command failure. That is the one thing C5 forbids.
+The old terminal program wrote the recording into `combined.log` itself, so the file grew for as long as the terminal ran. Its own output-limit option was rejected because it ended the session at the limit, turning a logging cap into a command failure. That is the one thing C5 forbids.
 
-The recording therefore passes through `src/core/recording-writer.mjs`. The
-writer reads without stopping, appends at most `maxLogBytes`, drops the rest and
-writes `log-cap.json` — the same file, the same cap and the same meaning the pipe
-supervisor gives them. `script`'s status travels out of the pipeline through
-`$d/script.rc`, because POSIX reports the last stage of a pipeline, and the
-writer's own status never decides the execution's status.
+The `node-pty` supervisor now passes every output chunk through `openRecording` in `src/core/recording-writer.mjs`. The supervisor keeps consuming terminal output while the writer appends at most `maxLogBytes`, drops the rest, and writes `log-cap.json` — the same file, the same cap and the same meaning the pipe supervisor gives them. The PTY exit event supplies the execution status directly; no shell pipeline or pipeline-status side file remains.
 
 The retained bytes are the beginning of the recording. A prefix keeps every byte
 offset the line index has cached, which front truncation and rotation would both
@@ -371,30 +357,31 @@ one count", "a renamed file keeps one history under the name it carries today",
 
 ## 4. Known limits of 0.2.0
 
-- **Platform support is selected by capability.** `src/core/platform.ts` reports `procfs`, `signals`, `pty` and the other values the runtime branches on. Linux implements identity and containment through procfs. macOS implements the same contract through `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` for environment tags. Windows is unsupported and fails with an explicit error instead of returning an empty process tree. An unreadable procfs on Linux fails the same way.
+- **Platform support is selected by capability.** `src/core/platform.ts` reports `procfs`, `signals`, `pty`, `ipc`, `identity` and the other values the runtime branches on. Linux implements identity and containment through procfs. macOS uses `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` for environment tags. Windows derives a boot id from uptime in a 10-second bucket and reads `ProcessId`, `ParentProcessId`, and `CreationDate` from a CIM snapshot cached for 250 ms. An unreadable platform process table fails explicitly rather than inventing an empty tree.
 - **macOS process start times have one-second precision.** `lstart` has no sub-second field, so `start` is seconds since the epoch rather than clock ticks. Two processes that reuse one pid within the same second can be indistinguishable to the identity check. The boot id still separates a reboot, and the `since` bound still rejects a process group that predates the execution.
-- **`pty` is Linux-only in this release.** The `script(1)` wrapper uses util-linux flags, and macOS ships a different `script`. `spawnPty` refuses with a capability error on macOS, where `binding: "pipe"` is the supported path. Replacing the wrapper with `node-pty` is proposed in `docs/rfcs/0002-node-pty-pty-backend.md`.
+- **`pty` needs its optional native backend.** Linux, macOS, and Windows all use `node-pty`; there is no system `script(1)`, `mkfifo(1)`, or `stty(1)` requirement. If the module or a compatible binary is unavailable, the supervisor reports it through `exit.json` and `shell_start` fails that request with the reason; `pipe` remains usable. ConPTY can synthesize and rewrite control sequences, so Windows `ptyView` needs captured Windows fixtures and the Windows-only acceptance tests. No successful real-Windows verification is recorded here.
 - **The writer lock is advisory.** The lock uses `O_EXCL` plus a liveness check on the holder's identity. A process that ignores the lock can still write.
 - **`pty` has no separate stderr.** A PTY is one stream. `stderr.log` stays empty, and `shell_read` says so.
 - **A `pty`'s `combined.log` is the terminal recording.** The child owns a real PTY. The file therefore carries CRLF and echoed input rather than the child's raw bytes. Reads normalize CRLF. `stripAnsi: false` returns the recording verbatim.
-- **A `pty` recording is capped by a writer, and a capped recording is a prefix.** `PI_ASYNC_SHELL_MAX_LOG_BYTES` (default 100 MiB) bounds `combined.log` on both bindings, and neither binding kills the process at the cap. For a `pty`, a writer between `script(1)` and the file appends up to the cap and then discards, so the retained bytes are the first ones the terminal produced. After `capReached`, `mode: "tail"` and `ptyView` describe the end of that prefix, not the end of the program's output. `util-linux`'s `--output-limit` would bound the file too, by ending the session at the limit; that is why it is not used.
+- **A `pty` recording is capped by a writer, and a capped recording is a prefix.** `PI_ASYNC_SHELL_MAX_LOG_BYTES` (default 100 MiB) bounds `combined.log` on both bindings, and neither binding kills the process at the cap. For a `pty`, the supervisor keeps consuming `node-pty` output while its writer appends up to the cap and then discards, so the retained bytes are the first ones the terminal produced. After `capReached`, `mode: "tail"` and `ptyView` describe the end of that prefix, not the end of the program's output.
 - **`ptyView` is a viewport, not a scrollback.** The replay window is the tail of the recording (256 KiB minimum), and a windowed replay reports `truncated` so a reconstructed screen is never read as a complete log. A `ptyView` read names no next page: `nextByte` and `nextLine` are absent, because viewport rows are not file lines. The screen model omits wide characters and the alternate screen buffer. A TUI that paints with wide glyphs can render narrower than the real terminal did.
 - **A `workspace` handle without an exit record and without provable liveness is `lost`.** It is never reported as `completed`.
-- **Containment has a detection floor.** The fence unions three views: environment tag, ppid tree, and owned process groups. A child that runs `env -i` and outlives its parent is still found. One case stays out of reach: a child that also calls `setsid(2)` between scans. It has no tag, no parent edge, and no group of ours.
+- **POSIX containment has a detection floor.** The fence unions three views: environment tag, ppid tree, and owned process groups. A child that runs `env -i` and outlives its parent is still found. One case stays out of reach: a child that also calls `setsid(2)` between scans. It has no tag, no parent edge, and no group of ours.
+- **Windows containment verifies observed processes only.** Phase 1 has no environment-tag or process-group channel. It follows the CIM parent/child closure and runs `taskkill /T /F` for observed roots. A child that detaches from that tree is invisible afterwards, so `shell_cancel` names the weaker guarantee in `note` instead of claiming the whole original tree is gone. Job Objects are phase 2.
 - **`shell_await` blocks the tool call.** A tool call cannot be suspended here. A long wait ends the turn and lets the completion message resume it. `waitMs` defaults to 30 s and caps at 50 s.
 - **Single-shot settlement holds pending wake-ups only.** In `print` and `json` modes, `agent_before_settle` waits for live, unready `session` executions with `notifyOnCompletion !== false` and `triggerOnCompletion !== false`. The internal wait observes exit or readiness in 50 s rounds without setting `consumedByAwait`; settled records enter the normal boundary message and continue the run. The host runs this boundary between runs, so `ctx.signal` is undefined there and no abort can arrive: the wait ends when its work settles or becomes ready, or when this activation stops owning the registry. It reads the context before its first `await` and treats an unreadable context as no reason to hold, because a host that disposes the session mid-hold still emits the boundary that follows the continuation. A ready companion and a non-waking execution hold nothing. Final `session_shutdown` still reaps every remaining `session` execution. Evidence: `extension-e2e.test.ts` — the print/JSON waking-work tests, the companion shutdown test and the disposed-session hold test.
 - **A wait starts only when a later action depends on its outcome.** Every wake-up this package can deliver comes from an execution that settled, so an external refresh — a registry index, a CDN cache, a CI queue — has no event to wait on. The prompt guidelines and the skill ask for the causal test before any wait: when nothing later in the task needs the new state, the verified result is the answer, and a poll and a watcher are both waste. When something does depend on it, one command that exits on the change, with `timeoutSeconds`, plus one `shell_await` is the whole mechanism; a second blocking await only spends the turn.
 - **Completion coalescing uses a fixed 150 ms idle window.** Three commands that settle together produce one wake-up. The window does not adapt.
 - **A pattern match runs on the main thread.** `shell_read` `mode: "grep"` and `shell_await` `until.kind: "pattern"` compile and run a JavaScript regular expression in the event loop, and Node cannot interrupt one. The guard rejects a source longer than 512 characters and a quantifier applied to a group that already repeats, which is the shape the classic blowups need. It is a floor, not a proof: a pattern under both limits that avoids the nested form can still be quadratic on a very large log.
-- **A `pty` records one stream.** `stderr.log` stays empty, because `script(1)` writes everything into one recording. Both the read and the wait map `stderr` onto `combined` and say so, rather than opening an empty file: a wait on a file that can never grow can only expire.
-- **Runtime state is owner-only.** `.pi/async-shell` and the directories under it are created `0700`, the FIFO `0600`, and the log files `0600`. The mode is not a boundary against a process running as the same user, and a runtime root on a filesystem without POSIX modes keeps whatever it has.
+- **A `pty` records one stream.** `node-pty` merges terminal output into one recording. Both the read and the wait map `stderr` onto `combined` and say so, rather than opening an empty file: a wait on a file that can never grow can only expire.
+- **Runtime-state privacy depends on the platform.** On POSIX, `.pi/async-shell` and its subdirectories are created `0700`, and socket and log files use owner-only modes. The mode is not a boundary against a process running as the same user, and a filesystem without POSIX modes keeps whatever it has. On Windows, these mode bits are not ACLs and do not keep another local user from reading a recording or writing to a named pipe. `SECURITY.md` describes the required Windows ACL boundary.
 - **The credential filter is a default, not a guarantee.** The filter misses an unusually named variable. It also misses a secret on a command line.
 
 ---
 
 ## 5. Benchmark Summary
 
-Full report: [`bench/REPORT.md`](../bench/REPORT.md). Each implementation loads alone into a real Pi SDK session, and the harness invokes its registered tools directly. The numbers therefore compare the implementations rather than a model. The field holds Pi's built-in `bash`, `pi-async-shell`, and eight packages: `pi-background-tasks@2.6.10`, `pi-better-background-tasks@0.18.0`, `pi-background@0.4.4`, `pi-patty-bg-tasks@1.1.6`, `pi-async@0.4.4`, `@tduyng/pi-shell@0.0.6`, `pi-shell-jobs@0.1.2`, and `pi-exec-command@0.3.10`.
+Full report: [`bench/REPORT.md`](../bench/REPORT.md). The committed run executed on Linux, so every benchmark claim — especially process-tree containment and zero leftovers — is POSIX-only and is not real-Windows verification. Each implementation loads alone into a real Pi SDK session, and the harness invokes its registered tools directly. The numbers therefore compare the implementations rather than a model. The field holds Pi's built-in `bash`, `pi-async-shell`, and eight packages: `pi-background-tasks@2.6.10`, `pi-better-background-tasks@0.18.0`, `pi-background@0.4.4`, `pi-patty-bg-tasks@1.1.6`, `pi-async@0.4.4`, `@tduyng/pi-shell@0.0.6`, `pi-shell-jobs@0.1.2`, and `pi-exec-command@0.3.10`.
 
 The first table asks what someone adopting this would notice. The second asks why the difference exists. Both quote the committed run, generated on 2026-11-25 by `node bench/run-bench.ts` against `@earendil-works/pi-coding-agent@1.6.0`, with a load average of 2.79 when the run started. It is a run of the code in this repository, so the `pi-async-shell` rows include `inlineSettleMs` and pipeline status.
 
@@ -439,7 +426,7 @@ The median is the stable number, and even it moves with machine load. The commit
 
 ### Added
 
-- **A universal detached pipe supervisor** with file logs, an fd 3 owner watch, and an explicit `release` line. Both bindings promote to `workspace` without a respawn.
+- **A universal detached pipe supervisor** with file logs, a stdin owner watch, and an explicit `release` line. Both bindings promote to `workspace` without a respawn.
 - **A single readiness marker** at `$PI_ASYNC_SHELL_EXEC_DIR/ready`, and output-pattern waits that can match a partial, non-newline prompt.
 - **Linux and procfs guards** with explicit errors on unsupported systems.
 - **Automatic `.pi/async-shell/.gitignore`** plus startup and hourly GC for expired terminal records and orphan request keys.

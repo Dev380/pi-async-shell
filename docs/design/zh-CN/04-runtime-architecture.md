@@ -8,6 +8,9 @@ tracks:
   - src/core/platform.ts
   - src/core/linux.ts
   - src/core/darwin.ts
+  - src/core/win32.ts
+  - src/core/pty-supervisor.mjs
+  - src/core/supervisor-control.mjs
   - src/core/identity.ts
   - src/core/containment.ts
 ---
@@ -20,17 +23,17 @@ tracks:
 
 两种绑定、两套 spawn 配方、一个注册表。绑定加作用域就是 `carrier` 一词过去的意思。把两者分开，才使 `workspace` + `pipe` 与 `workspace` + `pty` 得以存在。
 
-每次执行的输出从启动那一刻起就绑定到文件。`pipe` 执行运行在脱离的管道监督器之下。监督器持有子进程的 stdout 与 stderr 管道，并写出日志文件。`pty` 执行运行在脱离的包装器之下。包装器通过 `script(1)` 持有 PTY，并把录制写进同一目录。两种绑定下 Pi 都留在数据路径之外。唯一随作用域变化的部分是 fd 3 所有者监视。提升会释放该监视。
+每次执行的输出从启动那一刻起就绑定到文件。`pipe` 执行运行在持有子进程 stdout 与 stderr 管道的脱离监督器之下。`pty` 执行运行在持有终端与有界录制的脱离 `node-pty` 监督器之下。两种绑定下 Pi 都留在数据路径之外。唯一随作用域变化的部分是监督器的 stdin 所有者监视。提升会释放该监视。
 
 注册表、spawn 配方、遏制、取消与日志管理构成核心。核心对 Pi 的消息机制一无所知。落定产生事件。扩展层决定把它作为后续消息投递、作为 TUI 通知，还是完全不投递。这种分离买到的是可测试性，不是宿主可移植性。`pi-coding-agent` 是唯一目标。`05-durability-and-containment.md` 说明了从哪里读过什么、又留在了哪里。
 
-平台支持是一层能力，而不是一次操作系统判断。`src/core/platform.ts` 报告 `procfs`、`signals`、`pty` 与运行时分支所用的其他值。`src/core/linux.ts` 通过 procfs 实现身份与遏制。`src/core/darwin.ts` 通过 `sysctl -n kern.boottime`、一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照，以及用于环境标签的 `ps -E` 实现同一份契约。`identity.ts` 与 `containment.ts` 是所选实现之上的可移植门面。`pty` 绑定在 `node-pty` RFC 被接受前仍仅限 Linux；`pipe` 在两个平台上都能运行。
+平台支持是一层能力，而不是一次操作系统判断。`src/core/platform.ts` 报告 `procfs`、`signals`、`pty` 与运行时分支所用的其他值。`src/core/linux.ts` 通过 procfs 实现身份与遏制。`src/core/darwin.ts` 通过 `sysctl -n kern.boottime`、一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照，以及用于环境标签的 `ps -E` 实现同一份契约。`identity.ts` 与 `containment.ts` 是所选实现之上的可移植门面。`src/core/win32.ts` 通过缓存的 CIM 进程表实现身份，通过 ppid 闭包与 `taskkill /T /F` 实现收容。三个平台的 `pty` 都使用 `node-pty`；可选原生后端只按该绑定加载。
 
 ```
 registry（句柄、作用域、等待者、完成记录）
    |
    +-- pipe   : 脱离的 pipe-supervisor.mjs，子进程管道 -> stdout/stderr/combined 文件
-   +-- pty    : 脱离包装器，script(1) 录制 -> combined.log，stdin 来自 FIFO
+   +-- pty    : 脱离 pty-supervisor.mjs，node-pty 录制 -> combined.log，stdin 来自 IPC
    |
    +-- log manager : 流式解码、稀疏行索引、排空而不杀死的上限
    +-- supervision : 作用域退出钩子、取消阶梯、完成投递
@@ -42,103 +45,73 @@ registry（句柄、作用域、等待者、完成记录）
 
 ### 2.1 `pipe`
 
-两个作用域下的每次管道执行，都是对 `src/core/pipe-supervisor.mjs` 的一次调用：
+两个作用域中的每次管道执行都调用一次 `src/core/pipe-supervisor.mjs`。共享的监督器启动路径传入执行目录、解析后的 shell、按方言生成的参数数组、所有者监视开关与日志上限：
 
 ```ts
 spawn(process.execPath, [
-  pipeSupervisorPath,
-  dir,                       // 执行目录
-  shell,                     // /bin/bash 或 /bin/sh，或 PI_ASYNC_SHELL
-  command,
-  String(maxLogBytes),       // 默认 100 MiB
-  durable ? "0" : "1",       // 1 = 监视所有者，0 = 已经持久
+  supervisorPath,
+  dir,
+  shell,
+  JSON.stringify(shellArgs),
+  watch ? "1" : "0",
+  String(maxLogBytes),
 ], {
   cwd,
-  env,                       // 过滤后的环境 + PI_ASYNC_SHELL_EXEC + PI_ASYNC_SHELL_EXEC_DIR
-  detached: true,            // 自成会话与进程组
-  stdio: durable
-    ? ["ignore", "ignore", "ignore"]
-    : ["ignore", "ignore", "ignore", "pipe"],   // fd 3 是所有者监视
+  env,                       // filtered ambient env + execution tag and directory
+  detached: true,
+  stdio: [watch ? "pipe" : "ignore", "ignore", "ignore"],
   windowsHide: true,
 })
 ```
 
-在启动命令之前，监督器先写出自己的 `pid.json`（pid、pgid、启动时间）。这次写入经过共享的平台身份模块；shell 不再读取 `/proc/<pid>/stat`。然后它启动命令：
+监督器在启动命令前通过共享平台身份模块写出 `pid.json`。随后它直接启动解析后的 shell，并持有子进程的 stdout 与 stderr 管道：
 
 ```js
-const child = spawn(shell, ["-c", command], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+const child = spawn(shell, JSON.parse(argsArgument), {
+  cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"],
+});
 child.stdout.on("data", (chunk) => append(chunk, stdout));
 child.stderr.on("data", (chunk) => append(chunk, stderr));
 ```
 
-`append` 按到达顺序写入 `stdout.log` 或 `stderr.log`，并写入 `combined.log`，直到上限。超过上限后它继续消费管道并丢弃多余字节。它只写一次 `log-cap.json`。子进程关闭后，监督器封存 `exit.json`（`exitCode`、`signal`、`endedAt`），然后杀死自己。没有监督器会活过它已封存的结果。
+`append` 按到达顺序写入 `stdout.log` 或 `stderr.log` 以及 `combined.log`，直到上限。超过上限后，它继续消费管道并丢弃多余字节，同时写一次 `log-cap.json`。子进程关闭时，监督器封存 `exit.json`（`exitCode`、`signal`、`endedAt`）并退出。
 
-fd 3 监视是两个作用域唯一的区别。`session` 执行拿到一根来自 Pi 的管道。监督器从它读取一行。`release` 意味着所有权已移到工作区，监督器停止监视并继续运行。EOF 意味着拥有它的 Pi 进程死亡，监督器向自己的进程组发 `SIGTERM`，一秒后发 `SIGKILL`。监督器会忽略 `SIGTERM`，因为组信号也会到达它。它封存 `exit.json` 之后再杀死自己。
+监督器的 stdin 是唯一随作用域变化的控制通道。`session` 执行从 Pi 获得一根管道。`release` 行表示所有权已移到工作区，监督器停止监视并继续运行。EOF 表示拥有它的 Pi 进程死亡。POSIX 上，监督器向自己的进程组发信号并在一秒后升级；Windows 上，它对命令树调用 `taskkill /T /F`。
 
 ### 2.2 `pty`
 
-两个作用域共用一套配方。包装器以脱离方式启动，不持有 Pi 的任何描述符。它通过 `script(1)` 持有 PTY：
+同一个脱离的 `src/core/pty-supervisor.mjs` 在 Linux、macOS 与 Windows 上服务两个作用域。监督器自己加载可选的 `node-pty` 模块，所以原生后端缺失或不兼容只让本次 `pty` 请求经启动握手失败，永远不会把原生代码拉进 Pi；`pipe` 仍可使用。`spawnPty` 把尺寸记录进 `pty-size`，并传入与管道路径相同的 shell 参数和 stdin 所有者监视开关。
 
-```sh
-#!/bin/sh
-# $1 = 执行目录，$2 = 1 表示所有者不得被活过
-d=$1; watch=$2
-# pid.json 由 Node 身份辅助程序在命令前写出
-fifo="$d/stdin.fifo"
-rm -f "$fifo"
-mkfifo "$fifo" || exit 1
-exec 4<>"$fifo"                      # 读写：没有 EOF，后来的写者也能接上
-( trap - INT QUIT; exec script -q -f -e -c "sh $d/pty-launcher.sh" /dev/null <&4 > "$d/combined.log" 2>&1 ) &
-spid=$!
-wd=""
-if [ "$watch" = "1" ]; then
-  ( read -r release <&3; if [ "$release" = "release" ]; then exit 0; fi; kill -TERM "$spid" 2>/dev/null; sleep 1; kill -KILL "$spid" 2>/dev/null ) &
-  wd=$!
-fi
-wait "$spid"
-rc=$?
-[ -n "$wd" ] && kill "$wd" 2>/dev/null
-# exit.json（退出码、结束时间），写临时文件再改名
-exit "$rc"
+```js
+const child = pty.spawn(shell, JSON.parse(argsArgument), {
+  cwd: process.cwd(), env: process.env, name: "xterm-256color",
+  cols: Number(cols), rows: Number(rows),
+});
+child.onData((data) => recording.append(data));
 ```
 
-PTY 内的启动器设置终端尺寸并交出命令：
+监督器通过共享身份模块写出 `pid.json`，把每个 `onData` 数据块交给 `combined.log` 的有界写者，并从 PTY 退出事件封存 `exit.json`。它直接持有 PTY master，不再存在 POSIX shell 包装器、生成的启动器、`script(1)`、`mkfifo(1)` 或 `stty(1)`。
 
-```sh
-#!/bin/sh
-stty rows 24 cols 80 2>/dev/null     # spawn 时记录的尺寸
-exec "$shell" -c "$command"
-```
+输入使用监督器里的 `net` 服务器。POSIX 使用 `stdin.sock`，工作区路径超过 Unix socket 限制时改用短临时目录路径。Windows 使用按执行限定作用域的 `\\.\pipe\pi-async-shell-...` 名称。`shell_send` 以写入超时连接并等待确认，取代旧 FIFO 与非阻塞打开循环。尺寸是 `node-pty` 构造参数，`pty-size` 记录让重放继续使用子进程的尺寸。
 
-四个细节是承重的。每一个都针对内核实际验证过，而不是假设：
-
-- **录制写进文件。** `script` 写自己的 stdout。数据路径因此不携带 Pi 的描述符，Pi 死亡也不会中断任何东西。
-- **stdin 是以读写方式保持打开的 FIFO。** 读写句柄让子进程的 stdin 不出现 EOF。没有写者时也如此。后来的进程还能以写方式打开同一个 FIFO。`shell_send` 以 `O_WRONLY|O_NONBLOCK` 打开它，所以没有读者时写入快速失败，而不是阻塞调用者。
-- **尺寸显式设置。** stdin 是 FIFO，所以内核不会给从端任何窗口尺寸。`stty size` 会回答 `0 0`。运行时把尺寸记录在 `pty-size`，启动器应用它，使子进程与重放一致。stdout 是 TTY 时，尺寸来自 Pi 的终端。否则尺寸来自 `COLUMNS`／`LINES`，钳制在 20-500 列与 4-200 行。默认是 80x24。这个文件只由一个模块拥有：尺寸类型、它的边界和写入者都在启动器旁边，重放读的是记录而不是自设一个宽度。读不出的记录会报告为「已假定默认值」，绝不会当作程序实际看到的尺寸呈现。
-- **`script` 固定到 POSIX shell，且其作业保留默认信号处置。** `script` 通过 `$SHELL -c` 运行命令。`SHELL=/bin/sh` 于是把非 POSIX 用户 shell 挡在命令解析器、退出码与日志之外。把作业放到后台会让 shell 在其中忽略 SIGINT 与 SIGQUIT。这会静默禁用经 PTY 的 ^C，所以运行时在 `exec` 前复位处置。
-
-PTY 把 stdout 与 stderr 合并进一份录制。`combined.log` 就是那份终端录制（CRLF、回显输入）。`stdout.log` 与 `ptyView.log` 是指向它的符号链接。`shell_read` 默认规范化 CRLF。`ptyView` 把该录制重放成它产生的屏幕。这种重放是字节流的视图，不是替代品。
-
-运行时通过 `exit.json` 的原子出现检测完成，该文件由包装器在 `script` 返回后写出。包装器是 Pi 启动的进程，所以取消阶梯拥有它的 pid 与进程组。
-
-所有者管道（fd 3）是唯一随作用域变化的部分。`session` 执行拿到一根，其 EOF 拆掉 PTY。该执行不能活过 Pi。`workspace` 执行不拿所有者管道，所以它存活并被重认领。
+PTY 把 stdout 与 stderr 合并成一份终端录制。日志管理器把 `stdout`、`stderr` 与 `ptyView` 请求映射到 `combined.log`，不再创建流符号链接。`ptyView` 把这份录制重放成渲染屏幕。ConPTY 会合成和改写控制序列，所以 Windows 重放保真度需要 Windows 录制与验收测试；本文没有记录真实 Windows 运行已通过的结果。
 
 ### 2.3 提升
 
 `shell_promote({ to: "workspace" })` 在不触碰进程的情况下改变所有权：
 
-1. 注册表向 fd 3 所有者监视写入 `release\n` 并关闭它。监督器或包装器停止监视。命令不会收到信号。
-2. 它创建目录符号链接 `workspace/<id>`。该符号链接指向 `sessions/` 下的执行目录。工作区认领扫描于是能看到记录，而不移动子进程仍在写入的目录。
-3. 调用者提供 `adopterNotification` 时，注册表用它设置 `notifyOnCompletion`。注册表还在 `meta.json` 中设置 `scope: "workspace"` 与 `durable: true`。
+1. 注册表向监督器的 stdin 所有者监视写入 `release\n` 并关闭它。命令不会收到信号。
+2. 它创建指向 `sessions/` 下执行目录的 `workspace/<id>`：POSIX 上是目录符号链接，Windows 上是 junction。认领扫描由此看到记录，而不移动子进程仍在写入的目录。
+3. 调用方提供 `adopterNotification` 时，注册表据此设置 `notifyOnCompletion`。注册表还在 `meta.json` 中设置 `scope: "workspace"` 与 `durable: true`。
 
-不会重启任何东西。没有日志文件改变。也不会丢字节。这就是两种绑定都能提升的原因。从 spawn 那一刻起，进程的 stdio 就属于脱离持有者，而不是 Pi。
+不重启任何进程，不改变日志文件，也不丢字节。两种绑定都能提升，因为它们的 stdio 属于脱离的监督器而不是 Pi。
 
 ---
 
 ## 3. 取消阶梯
 
 ```
-graceful:  pty -> 向 stdin FIFO 写入 ^C（无读者时改用 SIGTERM）
+graceful:  pty -> 向 PTY 输入 IPC 端点写入 ^C（无读者时改用 SIGTERM）
            pipe -> 向 -pgid 发 SIGTERM
            等待 graceMs（默认 3s；shutdown 1.5s，被放弃的 reload 交接 1s）
 
@@ -153,9 +126,9 @@ verify:    集合为空
            失败 -> 状态 failed + 后代泄漏诊断
 ```
 
-向进程组发信号是投递机制，不是遏制保证。`setsid(2)` 把子进程放进新会话与新进程组。此后 `-pgid` 什么也触不到。`nohup … &` 是 Agent 会随手打出的东西。进程组是廉价的优雅路径，也是在 `environ` 不可读时唯一可用的路径。标签才是保证。
+向进程组发信号是投递机制，不是遏制保证。`setsid(2)` 把子进程放进新会话与新进程组。此后 `-pgid` 什么也触不到。`nohup … &` 是 Agent 会随手打出的东西。POSIX 上，进程组是廉价的优雅路径，标签补足其他观察缺口。Windows 没有进程组与环境标签：强制围栏只包含存活的 ppid 后代，对每个可观察根执行 `taskkill /PID <pid> /T /F`，并报告脱离的后代可能存活。
 
-三个视图覆盖三种不同的逃逸。标签能活过被重新托管的子进程，但活不过 `env -i`。ppid 树能活过 `env -i`，但活不过重新托管。自有进程组两者都能活过，只有 `setsid(2)` 能击败它。`since` 边界是组长的启动时间。复用的组 ID 因此不会匹配早于本次执行的陌生进程。`05-durability-and-containment.md` §5 给出出处与必需的测试。
+POSIX 上的三个视图覆盖三种不同的逃逸。标签能活过被重新托管的子进程，但活不过 `env -i`。ppid 树能活过 `env -i`，但活不过重新托管。自有进程组两者都能活过，只有 `setsid(2)` 能击败它。`since` 边界是组长的启动时间。复用的组 ID 因此不会匹配早于本次执行的陌生进程。`05-durability-and-containment.md` §5 给出出处与必需的测试。
 
 另外四条规则是必需的：
 
@@ -173,16 +146,17 @@ verify:    集合为空
 | 文件 | 写入者 | 含义 |
 |---|---|---|
 | `meta.json` | 注册表，原子改名 | 句柄、作用域、绑定、状态、身份、字节计数 |
-| `stdout.log` | 监督器（pipe）或指向 `combined.log` 的链接（pty） | stdout 字节 |
+| `stdout.log` | 监督器（pipe）；pty 下映射到 `combined.log` | stdout 字节 |
 | `stderr.log` | 监督器（pipe），pty 下为空 | stderr 字节 |
 | `combined.log` | 监督器（pipe）或有界录制写者（pty） | 按到达顺序的流／终端录制 |
-| `ptyView.log` | 指向 `combined.log` 的链接（仅 pty） | 重放为屏幕的录制 |
-| `pty-size` | 注册表（仅 pty） | 给 PTY 的行列数 |
-| `pid.json` | 管道监督器（pipe）或 Node 启动路径（pty） | pid、pgid、启动时间，在命令之前写出 |
-| `exit.json` | 监督器或包装器 | 退出码、信号、结束时间 |
+| `ptyView` 流 | 映射到 `combined.log`（仅 pty），不创建第二个文件 | 重放为屏幕的录制 |
+| `pty-size` | 启动路径（仅 pty） | 给 PTY 的行列数 |
+| `pid.json` | 两种监督器之一 | pid、可选 pgid、启动时间，在命令之前写出 |
+| `exit.json` | 两种监督器之一 | 退出码、信号、结束时间 |
 | `completion.json` | 注册表 | 持久完成记录 |
 | `log-cap.json` | 监督器或录制写者 | 已到达上限 |
-| `stdin.fifo`、`pty-wrapper.sh`、`pty-launcher.sh`、`recording-writer.mjs` | 包装器（FIFO）与注册表（脚本与写者），仅 pty | 终端的 stdin 与 spawn 配方 |
+| `stdin.sock`（POSIX，退出时删除）或 Windows 命名管道 | PTY 监督器 | 终端输入；地址记录在 `pid.json` 里 |
+| `supervisor-ready.json` | PTY 监督器 | PTY 已存在并可接收输入；启动时写一次 |
 | `.surfaced` | 注册表（仅 workspace） | 该完成已投递过一次 |
 
 上限是*日志*策略，所以绝不能变成*进程*策略。到达 `PI_ASYNC_SHELL_MAX_LOG_BYTES`（默认 100 MiB）时：
@@ -194,7 +168,7 @@ verify:    集合为空
 
 第 2 步是最容易做错的一步。Linux 管道默认只缓冲 64 KiB。把上限实现成“停止读取”，会把写满的管道变成阻塞的子进程。它还会把日志决定变成挂起。这是与 `pi-background-tasks` 最大的行为差异，后者的 20 MiB 上限会杀死任务（`registry.ts:72`、`background-task-runtime.md`）。
 
-上限覆盖两种绑定下的每一次执行。`pipe` 执行由监督器封顶，它在两个作用域都持有管道。`pty` 录制由 `script(1)` 与 `combined.log` 之间的有界写者封顶：写者从不停止读取，最多追加到上限，其余丢弃，并写出 `log-cap.json`（[ADR 0007](../../adr/0007-bound-the-pty-recording-without-touching-the-process.md)）。保留的是录制的开头，因为前缀不会让行索引里已缓存的字节偏移失效，而轮转文件会。util-linux 自带的 `--output-limit` 经实测被否决：它会结束会话，从而把写满的日志变成一条失败的命令。
+上限覆盖两种绑定下的每一次执行。`pipe` 执行由监督器封顶，它在两个作用域都持有管道。`pty` 录制由 `pty-supervisor.mjs` 内的有界写者封顶：它消费每个 `node-pty` 数据块，最多追加到上限，其余丢弃，并写出 `log-cap.json`（[ADR 0007](../../adr/0007-bound-the-pty-recording-without-touching-the-process.md)）。保留的是录制的开头，因为前缀不会让行索引里已缓存的字节偏移失效，而轮转文件会。util-linux 自带的 `--output-limit` 经实测被否决：它会结束会话，从而把写满的日志变成一条失败的命令。
 
 行与字节索引每 256 行设一个稀疏检查点。`mode: "offset"` 因此可以 `pread`，而不是扫描。读取在打开文件*之前*检查 `signal.aborted`。把预先中断的信号传给 `createReadStream` 会抛出未处理的 `error` 事件。这正是 `~/.pi/agent/extensions/read-abort-guard.ts` 要补的 bug。
 
@@ -214,7 +188,7 @@ verify:    集合为空
 
 模式等待是增量的。注册表记录一个字节偏移（默认 0，`since: "now"` 时为当前文件大小，或调用者提供的数字）。它读取新字节，切成行，并把最后一段不完整的行留给下一个块。行匹配报告该行及其字节偏移。未换行的最后一行仍是输出，所以没有尾随换行的提示可以在进程继续运行时满足模式。如果执行在未匹配的情况下落定，等待以没有 `matched` 值的方式满足。调用者得知命令已结束，而不是永远等待。
 
-`pipe` 保留独立的 `stdout.log` 与 `stderr.log`，所以 `stream: "stderr"` 不能被 `stdout` 行满足。`pty` 把两个流合并进一份录制。它的 `stdout.log` 是指向该录制的链接，所以两个名字在那里观察同一批字节。对 `pty` 来说，模式等待中的 `stream: "ptyView"` 读取与 `combined` 相同的录制文件。屏幕模型由 `shell_read` 应用，而不是由等待应用。
+`pipe` 保留独立的 `stdout.log` 与 `stderr.log`，所以 `stream: "stderr"` 不能被 `stdout` 行满足。`pty` 把两个流合并进一份录制。它的 `stdout` 名字映射到该录制，所以两个名字不需要符号链接就能观察同一批字节。对 `pty` 来说，模式等待中的 `stream: "ptyView"` 读取与 `combined` 相同的录制文件。屏幕模型由 `shell_read` 应用，而不是由等待应用。
 
 ---
 
@@ -265,7 +239,7 @@ GC 在注册表构造时运行，之后每小时运行。它只删除已封存�
 
 **阶段 1 —— 注册表、`pipe`、`session` 作用域。** 该阶段交付句柄注册表、封存元数据，以及脱离的管道监督器。该监督器持有文件日志与排空而不杀死的上限。它交付 `shell_start`／`await`／`read`／`cancel`／`status`、完成合并、`consumedByAwait` 抑制与 `/reload` 交接。它交付让取消有意义的遏制围栏。
 
-**阶段 2 —— `pty`。** 该阶段交付脱离的 `script(1)` 配方、stdin FIFO、`shell_send`、就绪标记与模式等待、包装器标记，以及 `ptyView` 读取。
+**阶段 2 —— `pty`（历史）。** 原阶段交付 POSIX 包装器。当前实现交付脱离的 `node-pty` 监督器、IPC 输入、`shell_send`、就绪标记与模式等待，以及 `ptyView` 读取。
 
 **阶段 3 —— `workspace` 作用域。** 该阶段交付工作区认领与 `shell_promote`。它交付重认领扫描、`lost` 处理与抗 PID 复用的身份。它交付写锁、GC 与 `/async-shell` 列表。
 

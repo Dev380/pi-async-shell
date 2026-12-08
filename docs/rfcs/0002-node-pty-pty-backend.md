@@ -5,6 +5,11 @@
 - **Design:** `04-runtime-architecture.md` §2.2
 - **Spec:** none
 
+> Two clauses here are settled by `0004-windows-platform-support.md`: open
+> question 1 accepts one optional native dependency, and the "Windows stays
+> out of scope" clause in proposal item 5 no longer holds. The rest of this
+> RFC stands.
+
 ## Problem
 
 The `pty` binding is the only part of the runtime that cannot run on macOS.

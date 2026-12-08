@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Zhuocheng-Lang
 // SPDX-License-Identifier: MPL-2.0
 
+import { join } from "node:path";
 import { open, stat } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { stripAnsi } from "./ansi.ts";
@@ -8,6 +9,18 @@ import { compilePattern } from "./pattern.ts";
 import { renderScreen } from "./screen.ts";
 import { clampPtySize, type PtySize, type ShellReadParams, type ShellReadRange } from "./types.ts";
 import { completeUtf8Length } from "./utf8.ts";
+
+/** PTY stream names share one recording; no file symlinks are required. */
+export function recordingLogPaths(dir: string, binding: string) {
+  const combined = join(dir, "combined.log");
+  return {
+    dir,
+    stdout: binding === "pipe" ? join(dir, "stdout.log") : combined,
+    stderr: join(dir, "stderr.log"),
+    combined,
+    ptyView: binding === "pipe" ? undefined : combined,
+  };
+}
 
 export const DEFAULT_MAX_LOG_BYTES = 100 * 1024 * 1024;
 export const MAX_READ_LINES = 2000;

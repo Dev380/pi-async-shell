@@ -16,7 +16,7 @@ implication between the two halves. Two of those implications were false:
 
 Both were checked against this machine rather than argued. `setsid(1)` plus a
 supervisor that writes file-bound logs gives a process that outlives Pi with no
-broker. `script(1)` allocates a real PTY with no external process. A multiplexer
+broker. `node-pty` allocates a real PTY inside one process and needs no second one. A multiplexer
 buys exactly one narrower thing: a long-lived broker that owns the PTY master, so
 that a third party can attach to the same terminal later.
 

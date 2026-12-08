@@ -94,7 +94,7 @@ export async function readOutcomeExcerpt(
 }
 
 /**
- * `wrote: false` means the bytes did not reach the child: either the stdin FIFO
+ * `wrote: false` means the bytes did not reach the child: either the PTY input socket
  * has no reader yet, or this request id already sent once.
  */
 export function sendHeadline(result: ShellSendResult): string {

@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Zhuocheng-Lang
 // SPDX-License-Identifier: MPL-2.0
 
-import { existsSync } from "node:fs";
+import { accessSync } from "node:fs";
+import { win32 } from "node:path";
+
+export type ShellDialect = "posix" | "powershell" | "cmd";
 
 export interface ShellPolicy {
   /** The shell that runs a `pipe` or `pty` command. */
@@ -10,6 +13,7 @@ export interface ShellPolicy {
   source: "PI_ASYNC_SHELL" | "fallback";
   /** True when the shell accepts POSIX `-c` scripts. */
   posix: boolean;
+  dialect: ShellDialect;
 }
 
 const POSIX_SHELLS = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash"]);
@@ -19,23 +23,74 @@ const PIPEFAIL_SHELLS = new Set(["bash", "zsh", "ksh"]);
  * Match Pi's bash tool: ambient $SHELL selects a login shell, not a script
  * interpreter. Only PI_ASYNC_SHELL deliberately changes the command language.
  */
-export function resolveShell(env: NodeJS.ProcessEnv = process.env): ShellPolicy {
+export function resolveShell(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  probe: (path: string) => void = accessSync,
+): ShellPolicy {
   const explicit = env.PI_ASYNC_SHELL?.trim();
-  if (explicit) {
-    return { shell: explicit, source: "PI_ASYNC_SHELL", posix: isPosix(explicit) };
-  }
-  if (existsSync("/bin/bash")) return { shell: "/bin/bash", source: "fallback", posix: true };
-  return { shell: "/bin/sh", source: "fallback", posix: true };
+  const available = (path: string): boolean => {
+    try {
+      probe(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const policy = (shell: string, source: ShellPolicy["source"]): ShellPolicy => ({
+    shell, source, dialect: shellDialect(shell), posix: POSIX_SHELLS.has(shellName(shell)),
+  });
+  if (explicit) return policy(explicit, "PI_ASYNC_SHELL");
+  if (platform !== "win32") return policy(available("/bin/bash") ? "/bin/bash" : "/bin/sh", "fallback");
+
+  const get = (name: string): string | undefined => Object.entries(env).find(([key]) => key.toLowerCase() === name)?.[1];
+  const pathDirs = (get("path") ?? "").split(";").map((part) => part.trim().replace(/^"|"$/g, "")).filter(Boolean);
+  const installedBash = win32.join(get("programfiles") || "C:\\Program Files", "Git", "bin", "bash.exe");
+  const system = get("systemroot");
+  const candidates = [
+    installedBash,
+    ...pathDirs.map((dir) => win32.join(dir, "bash.exe")),
+    ...pathDirs.map((dir) => win32.join(dir, "pwsh.exe")),
+    ...pathDirs.map((dir) => win32.join(dir, "powershell.exe")),
+    ...(system ? [win32.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")] : []),
+    ...pathDirs.map((dir) => win32.join(dir, "cmd.exe")),
+  ];
+  return policy(candidates.find(available) ?? "cmd.exe", "fallback");
 }
 
-function isPosix(shell: string): boolean {
-  const base = shell.split("/").pop() ?? shell;
-  return POSIX_SHELLS.has(base);
+function shellName(shell: string): string {
+  return win32.basename(shell).toLowerCase().replace(/\.exe$/, "");
+}
+
+export function shellDialect(shell: string): ShellDialect {
+  const name = shellName(shell);
+  if (name === "pwsh" || name === "powershell") return "powershell";
+  if (name === "cmd") return "cmd";
+  return "posix";
+}
+
+/** Arguments for a direct process spawn, without an intermediate shell. */
+export function shellArguments(shell: string, command: string): string[] {
+  switch (shellDialect(shell)) {
+    case "powershell": {
+      const script = `$LASTEXITCODE = 0\n${command}\nexit $LASTEXITCODE`;
+      return ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
+    }
+    case "cmd": return ["/d", "/s", "/c", `"${command}"`];
+    default: return ["-c", command];
+  }
+}
+
+/** Arguments for node-pty; cmd.exe needs a pre-escaped command line on Windows. */
+export function shellPtyArguments(shell: string, command: string, platform: NodeJS.Platform = process.platform): string[] | string {
+  const args = shellArguments(shell, command);
+  if (platform === "win32" && shellDialect(shell) === "cmd") return `/d /s /c ${args.at(-1)}`;
+  return args;
 }
 
 /** True when the chosen interpreter accepts `set -o pipefail`. */
 export function supportsPipefail(shell: string): boolean {
-  return PIPEFAIL_SHELLS.has(shell.split("/").pop() ?? shell);
+  return PIPEFAIL_SHELLS.has(shellName(shell));
 }
 
 /** Find a real pipeline, ignoring quotes, escapes, comments, and `||`. */
@@ -75,6 +130,7 @@ export function applyPipelineStatus(
   policy: ShellPolicy,
   command: string,
 ): { command: string; exitSource?: "pipefail" | "last-command" } {
+  if (policy.dialect !== "posix") return { command, exitSource: "last-command" };
   if (!hasPipeline(command)) return { command };
   if (supportsPipefail(policy.shell)) return { command: `set -o pipefail; ${command}`, exitSource: "pipefail" };
   return { command, exitSource: "last-command" };
@@ -83,5 +139,6 @@ export function applyPipelineStatus(
 /** The one-line shell policy included in shell_start's description. */
 export function describeShellPolicy(policy: ShellPolicy): string {
   const origin = policy.source === "PI_ASYNC_SHELL" ? "explicit PI_ASYNC_SHELL override" : "fixed default that ignores ambient $SHELL";
-  return `Commands run with \`${policy.shell} -c <command>\` (${origin}).`;
+  const flag = policy.dialect === "cmd" ? "/d /s /c" : policy.dialect === "powershell" ? "-EncodedCommand" : "-c";
+  return `Commands run with \`${policy.shell} ${flag} <command>\` (${origin}).`;
 }

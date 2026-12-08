@@ -4,6 +4,18 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Added
+
+- Windows phase 1 support for pipe and PTY executions through Git Bash, CIM process identity, `taskkill` containment with an observable-process limitation, and Windows CI coverage. Promotion uses junctions without elevation.
+- A pinned optional `node-pty` backend for Linux, macOS, and Windows, including ConPTY smoke coverage. PTY input now uses a Unix socket or Windows named pipe, and both supervisor kinds watch their owner through stdin. PTY stream symlinks and the old POSIX wrapper are gone.
+
+### Fixed
+
+- A `pty` execution killed by a signal now reports that signal by name and carries no exit code. `node-pty` numbers a signal and keeps `exitCode: 0` beside it, so the live status path read a death and the adoption path read a success: one execution was `failed` while Pi watched and `completed` after a restart. Both paths now read one normalized exit record.
+- An exit record now names a signal only when there was one: a `pipe` record no longer writes `signal: null`, and a clean `pty` exit no longer writes `signal: 0`.
+- A `pty` input endpoint is published in `pid.json` instead of being re-derived from the execution directory. A second process that normalized that path differently derived a different name and every write silently reported `wrote: false`.
+- The optional `node-pty` module loads only inside the PTY supervisor. A missing or incompatible native backend now fails one `pty` request through the startup handshake instead of loading native code into Pi.
+
 ## [0.2.10] - 2026-12-08
 
 ### Fixed

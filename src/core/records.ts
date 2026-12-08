@@ -3,7 +3,7 @@
 
 /**
  * The files a registry keeps on disk: atomic JSON, size and delta reads, the
- * stdin FIFO, and the names that answer a replay key.
+ * PTY stdin socket, and the names that answer a replay key.
  *
  * Nothing here reads registry state. Each function takes a path and returns a
  * value, which is what lets the registry, the adoption path and a test share one
@@ -14,7 +14,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
-  constants,
   fstatSync,
   fsyncSync,
   openSync,
@@ -25,7 +24,9 @@ import {
   writeSync,
 } from "node:fs";
 import { open, rename } from "node:fs/promises";
-import { sleep } from "./identity.ts";
+import { connect } from "node:net";
+import { constants as osConstants } from "node:os";
+import type { TerminalShellStatus } from "./types.ts";
 import { completeUtf8Length } from "./utf8.ts";
 
 /**
@@ -55,6 +56,75 @@ export function readJson<T>(path: string): T | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Number to name, first name wins so SIGABRT beats its SIGIOT alias.
+ *
+ * `os.constants.signals` is the same table every platform reports through, so
+ * one inversion serves Linux, macOS and Windows.
+ */
+const SIGNAL_NAMES = new Map<number, string>();
+for (const [name, number] of Object.entries(osConstants.signals)) {
+  if (!SIGNAL_NAMES.has(number)) SIGNAL_NAMES.set(number, name);
+}
+
+/**
+ * Normalize a child outcome into the exit record every supervisor seals.
+ *
+ * A `ChildProcess` names a signal; node-pty numbers it, and node-pty keeps
+ * `exitCode: 0` beside a fatal signal. Writing either form straight to disk made
+ * the live status path read a signal and the adoption path read a success, so
+ * the two disagreed about the same execution. Normalizing here gives one record
+ * shape, and keeps `ShellHandle.signal` a name rather than a number.
+ */
+export function exitRecord(
+  code: number | null | undefined,
+  signal: number | string | null | undefined,
+  endedAt = Date.now(),
+): { exitCode: number | null; signal?: string; endedAt: number } {
+  const name =
+    typeof signal === "string"
+      ? signal
+      : typeof signal === "number" && signal > 0
+        ? SIGNAL_NAMES.get(signal)
+        : undefined;
+  return name ? { exitCode: null, signal: name, endedAt } : { exitCode: code ?? null, endedAt };
+}
+
+export interface SealedExitRecord {
+  exitCode: number | null;
+  signal?: string;
+  endedAt?: number;
+  status?: TerminalShellStatus;
+  error?: string;
+}
+
+/**
+ * Read a sealed exit record through the same normalization that wrote it.
+ *
+ * A record on disk can predate the normalizer or be written by an older
+ * release, so `signal` may still be a number next to a success exit code. Both
+ * readers of this file go through here, because two readings of one record
+ * produced two verdicts about one execution.
+ */
+export function readExitRecord(path: string): SealedExitRecord | undefined {
+  const raw = readJson<{
+    exitCode?: number | null;
+    signal?: number | string | null;
+    endedAt?: number;
+    status?: TerminalShellStatus;
+    error?: string;
+  }>(path);
+  if (!raw) return undefined;
+  const { exitCode, signal } = exitRecord(raw.exitCode, raw.signal, raw.endedAt ?? 0);
+  return {
+    exitCode,
+    ...(signal === undefined ? {} : { signal }),
+    ...(raw.endedAt === undefined ? {} : { endedAt: raw.endedAt }),
+    ...(raw.status === undefined ? {} : { status: raw.status }),
+    ...(raw.error === undefined ? {} : { error: raw.error }),
+  };
 }
 
 export function sizeOf(path: string): number {
@@ -91,37 +161,21 @@ export function readDeltaSync(path: string, offset: number): { text: string; nex
   }
 }
 
-/**
- * Write to a pty execution's stdin FIFO.
- *
- * The open is non-blocking on purpose: a FIFO with no reader would otherwise
- * block this process forever, and "nobody is listening" is a fact the caller
- * needs, not a hang. A full pipe buffer is retried briefly, because the reader
- * on the other side drains continuously.
- */
-export async function writeFifo(path: string, text: string): Promise<boolean> {
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_WRONLY | constants.O_NONBLOCK);
-  } catch {
-    return false;
-  }
-  try {
-    const buffer = Buffer.from(text, "utf8");
-    let offset = 0;
-    let stalls = 0;
-    while (offset < buffer.length) {
-      try {
-        offset += writeSync(fd, buffer, offset, buffer.length - offset);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EAGAIN" || stalls++ > 200) return false;
-        await sleep(5);
-      }
-    }
-    return true;
-  } finally {
-    closeSync(fd);
-  }
+/** Write input and wait for the supervisor to acknowledge it. */
+export async function writePtyInput(path: string, text: string, timeoutMs = 2000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(path);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    const finish = (written: boolean) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(written);
+    };
+    socket.once("connect", () => socket.end(text, "utf8"));
+    socket.once("data", (chunk) => finish(chunk[0] === 1));
+    socket.once("error", () => finish(false));
+    socket.once("close", () => finish(false));
+  });
 }
 
 export function sanitizeRequest(value: string): string {

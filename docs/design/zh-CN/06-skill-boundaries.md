@@ -48,7 +48,7 @@ tracks:
 
 日常 skill 可以描述可观察行为而不写内部名称，包括 print/JSON 落定、完成投递和 capped log 的前缀语义。
 
-内部钩子和机制名称只进入维护材料，例如 agent_before_settle、session_shutdown、consumedByAwait、pipe-supervisor.mjs、recording-writer.mjs 和 script(1)。
+内部钩子和机制名称只进入维护材料，例如 agent_before_settle、session_shutdown、consumedByAwait、pipe-supervisor.mjs、pty-supervisor.mjs 和 recording-writer.mjs。
 
 用户排查字段保留在日常材料中。lost、workspaceOwner 和 bytes.capReached 会影响用户决策，并不因此成为维护导向内容。
 

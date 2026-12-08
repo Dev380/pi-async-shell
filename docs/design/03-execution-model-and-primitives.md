@@ -194,7 +194,7 @@ interface ShellReadResult {
 }
 ```
 
-A `pipe` execution has separate `stdout.log` and `stderr.log` as well as `combined.log`. If a requested `stdout` or `stderr` file of a `workspace` `pipe` execution is empty, `shell_read` returns `combined` with a note. The supervisor still writes separate files at both scopes. A `pty` execution merges both streams into one recording. `stdout.log` and `ptyView.log` are links to `combined.log`, so a read of `stderr` reports that it is merged. `ptyView` on a `pipe` handle falls back to `combined` with a note.
+A `pipe` execution has separate `stdout.log` and `stderr.log` as well as `combined.log`. If a requested `stdout` or `stderr` file of a `workspace` `pipe` execution is empty, `shell_read` returns `combined` with a note. The supervisor still writes separate files at both scopes. A `pty` execution merges both streams into one recording. Its `stdout` and `ptyView` stream names map to `combined.log` rather than to a second file, so a read of `stderr` reports that it is merged. `ptyView` on a `pipe` handle falls back to `combined` with a note.
 
 ### 3.4 `shell_promote`
 
@@ -212,7 +212,7 @@ interface ShellPromoteParams {
 
 Promotion is one-directional, and the runtime records it in the durable metadata. A settled execution is no longer eligible for promotion. `to: "workspace"` is the move, and a call that omits `to` performs the same move. The design offers no demotion, because narrowing ownership after the fact would require re-establishing invariants that the model exists to preserve. The value `to: "session"` used to be accepted as a no-op on an execution that was already `session`; it named a direction promotion never had, and it is retired. The schema offers `"workspace"` alone, and a caller that still asks for `"session"` gets the reason instead of a silent success ([ADR 0006](../adr/0006-retire-session-promotion.md)). To stop a promoted execution, use `shell_cancel`.
 
-Promotion is lossless for both bindings. The execution keeps the same process, the same log files and the same pid. The runtime releases the fd 3 owner watch, writes a workspace link, and persists `scope: "workspace"` in the metadata. The runtime respawns nothing. No byte is lost at the transition.
+Promotion is lossless for both bindings. The execution keeps the same process, the same log files and the same pid. The runtime releases the supervisor's stdin owner watch, writes a workspace link, and persists `scope: "workspace"` in the metadata. The runtime respawns nothing. No byte is lost at the transition.
 
 ### 3.5 `shell_cancel`
 
@@ -225,11 +225,11 @@ interface ShellCancelParams {
 }
 ```
 
-It resolves only after tree absence is *verified*, not merely signalled. A verification failure surfaces as `failed` with a descendant-leak diagnostic. Cancelling an execution that this process does not own returns `verifiedGone: true` with a note that there is nothing to cancel. A stranger's process receives no signal.
+On POSIX, it resolves only after tree absence is *verified*, not merely signalled. On Windows, `verifiedGone` covers only processes visible to the parent/child closure, and the result note states that detached descendants may survive. A verification failure surfaces as `failed` with a descendant-leak diagnostic. Cancelling an execution that this process does not own returns `verifiedGone: true` with a note that there is nothing to cancel. A stranger's process receives no signal.
 
 ### 3.6 `shell_send`
 
-It writes into the stdin FIFO of a `pty` execution. It refuses on `pipe`, and it refuses once the execution has settled. The write does not need the calling process to own the execution. It therefore works from a Pi that adopted the handle after a restart.
+It writes to the `pty` supervisor through its stdin IPC endpoint: a Unix domain socket on POSIX or a named pipe on Windows. It refuses on `pipe`, and it refuses once the execution has settled. The write does not need the calling process to own the execution. It therefore works from a Pi that adopted the handle after a restart.
 
 ```ts
 interface ShellSendParams {
@@ -243,7 +243,7 @@ interface ShellSendParams {
 }
 ```
 
-`wrote: false` means the bytes did not reach the child. Either the FIFO has no reader yet, or this request id already sent once. The returned `screen` is the rendered `ptyView` after `settleMs`. It is a convenience, not the contract.
+`wrote: false` means the supervisor did not acknowledge the bytes. The endpoint may be unavailable, the write may have timed out, or this request id may already have sent once. The returned `screen` is the rendered `ptyView` after `settleMs`. It is a convenience, not the contract.
 
 `shell_send` plus `shell_await(until: {kind: "pattern", since: "now"})` is the manual form of the `expect` loop. The mature declarative form is a sequence of `(pattern, response)` steps. 0.2.0 omits it, for two reasons. It is strictly more tool surface for the same reachable behaviour. A wrong pattern in a declarative spec fails silently. A wrong pattern in an await produces a timeout that the agent can see.
 

@@ -6,6 +6,10 @@ invoking the registered tools directly. The dev-server scenario crosses a real
 turn boundary, driven by a scripted model, because the question there is what
 happens at the boundary rather than inside one tool call.
 
+**Platform scope:** this committed run executed on Linux 7.3.5-2-cachyos.
+Cancellation and zero-leftover measurements apply only to that platform. Windows
+phase 1 verifies only observed processes; a detached descendant can survive.
+
 Columns: `bash` = Pi built-in bash, `async-shell` = pi-async-shell, `bg-tasks` = pi-background-tasks@2.6.10, `better-bg` = pi-better-background-tasks@0.18.0, `pi-background` = pi-background@0.4.4, `patty` = pi-patty-bg-tasks@1.1.6, `pi-async` = pi-async@0.4.4, `pi-shell` = @tduyng/pi-shell@0.0.6, `shell-jobs` = pi-shell-jobs@0.1.2, `exec-cmd` = pi-exec-command@0.3.10.
 
 ## Environment

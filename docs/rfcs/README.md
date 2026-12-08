@@ -24,6 +24,13 @@ Everything smaller goes straight to an ADR or to a design edit.
 
 An accepted RFC is never deleted. Number it, link it, leave it.
 
+## Open proposals
+
+| RFC | Subject | Status |
+|---|---|---|
+| `0002-node-pty-pty-backend.md` | Replace the `script(1)` PTY wrapper with node-pty | Draft |
+| `0004-windows-platform-support.md` | Windows support, phase 1: Git Bash, node-pty, stdin owner watch | Draft |
+
 ## Modelling a proposal
 
 A concurrency proposal is easier to judge as a state machine than as prose. The

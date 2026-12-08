@@ -37,7 +37,7 @@ A terminal multiplexer buys something narrower and more specific.
 
 **A long-lived broker owns the PTY master, so that a third party can attach to the same terminal later.**
 
-This project sells no third-party attach surface. It sells a PTY whose master lives in a detached `script(1)` process. That is enough for the execution to outlive Pi. It is not enough for a human to take the terminal over. The trade is deliberate. See R3.
+This project sells no third-party attach surface. It sells a PTY whose master lives in a detached supervisor process. That is enough for the execution to outlive Pi. It is not enough for a human to take the terminal over. The trade is deliberate. See R3.
 
 ---
 
@@ -79,16 +79,16 @@ Unsupervised concurrency is the known failure mode of `go func()`, `GlobalScope.
 | Binding | stdio | `isatty()` | Agent can write stdin | Third party can attach | PTY master lives in |
 |---|---|---|---|---|---|
 | `pipe` | OS pipes owned by a detached supervisor, written to `stdout.log`, `stderr.log`, `combined.log` | No | No | No | — (no PTY) |
-| `pty` | PTY slave | **Yes** | Yes (`shell_send`, through a FIFO) | No | A detached `script(1)` process |
+| `pty` | PTY slave | **Yes** | Yes (`shell_send`, through the stdin socket) | No | A detached `node-pty` supervisor |
 
 ### Derived rule R2 — `workspace` + `pty` is reachable
 
-R2 first read: *"`workspace` + `pty` is infeasible; a PTY master cannot outlive Pi."* That claim is false. A PTY is a kernel object, and its master lives in whichever process holds it. Hold it in a process that is not Pi — a detached `script(1)` — and the PTY outlives Pi exactly as a file-bound pipe does. The real limitation was the missing spawn recipe, not a property of PTYs.
+R2 first read: *"`workspace` + `pty` is infeasible; a PTY master cannot outlive Pi."* That claim is false. A PTY is a kernel object, and its master lives in whichever process holds it. Hold it in a process that is not Pi — a detached supervisor running `node-pty` — and the PTY outlives Pi exactly as a file-bound pipe does. The real limitation was the missing spawn recipe, not a property of PTYs.
 
 The recipe has three parts:
 
-1. `script(1)` writes its recording straight to the log file, so no descriptor of Pi's is in the data path.
-2. The child's stdin is a FIFO that the wrapper holds open read-write. When no writer is attached, the child never sees EOF. A later Pi process can still attach one.
+1. The PTY supervisor writes its recording straight to the log file, so no descriptor of Pi's is in the data path.
+2. The child's input arrives over a socket the supervisor owns, not over a descriptor of Pi's. When nothing is connected, the child simply sees no input, and a later Pi process can connect to the same endpoint.
 3. The wrapper is spawned detached, so it is in its own session and Pi's exit sends it no signal.
 
 One recipe serves both scopes. Only the owner watch differs. A `session` execution is given a pipe from Pi, and that pipe's EOF tears the PTY down. A `workspace` execution is given none, so it survives and is re-adopted.
@@ -104,8 +104,8 @@ One recipe serves both scopes. Only the owner watch differs. A `session` executi
 
 | Scope \ Binding | `pipe` | `pty` |
 |---|---|---|
-| **`session`** | **Companion process.** Mock server, indexer, watcher that must outlive the turn but not Pi. Promotes to `workspace` without a respawn. | **Agent-driven TUI.** Agent interacts through a FIFO; dies with Pi. Promotes to `workspace` without a respawn. |
-| **`workspace`** | **Fire-and-forget batch.** Six-hour build, training run, migration. File-bound logs; survives Pi exit; re-adopted on next start. | **Resident terminal.** Survives Pi exit, is re-adopted on the next start, and the agent can still type into it through the FIFO. |
+| **`session`** | **Companion process.** Mock server, indexer, watcher that must outlive the turn but not Pi. Promotes to `workspace` without a respawn. | **Agent-driven TUI.** Agent interacts through the stdin socket; dies with Pi. Promotes to `workspace` without a respawn. |
+| **`workspace`** | **Fire-and-forget batch.** Six-hour build, training run, migration. File-bound logs; survives Pi exit; re-adopted on next start. | **Resident terminal.** Survives Pi exit, is re-adopted on the next start, and the agent can still type into it through the stdin socket. |
 
 Four cells, all reachable, no coercion and no broker. The space was 3 x 2 while `turn` existed. 0.2.0 removed that row. A caller that needs a causal barrier inside one turn uses `shell_await`, not a narrower owner.
 
@@ -139,7 +139,7 @@ Graceful signal, grace period, forced kill, then verification that the tree is g
 
 ### C5. Output is durable and the drain never stops
 
-A log cap never kills the process. It never stops draining the pipe. On Linux a pipe holds 64 KiB by default, and after that the child blocks in `write(2)`. A cap that pauses reading turns a logging policy into a hang. Every `pipe` execution's output is file-backed through the detached supervisor, which continues to drain while it discards the bytes beyond the cap. A bounded writer sits between `script(1)` and the `pty` recording. It also keeps reading and retains only the prefix up to the same cap.
+A log cap never kills the process. It never stops draining the pipe. On Linux a pipe holds 64 KiB by default, and after that the child blocks in `write(2)`. A cap that pauses reading turns a logging policy into a hang. Every `pipe` execution's output is file-backed through the detached supervisor, which continues to drain while it discards the bytes beyond the cap. A bounded writer sits on the `pty` recording path inside the supervisor. It also keeps consuming and retains only the prefix up to the same cap.
 
 ### C6. Identity is stable and PID-reuse-safe
 
@@ -171,7 +171,7 @@ Exactly one process may adopt `workspace` handles for a given directory. Other p
 | Escalating an execution to a wider owner must be explicit and supervised | The same lineage, which exists chiefly to eliminate `GlobalScope.launch()` / bare `go func()` leaks |
 | Cancellation is a ladder owned by a process tree | POSIX job control: `setsid(2)`, process groups, `kill(-pgid)`, `SIGTERM` then `SIGKILL` |
 | Separating stdio binding from controlling terminal | POSIX job control and `daemon(7)`: new session, stdio off the controlling terminal, disposition reset |
-| A PTY master outlives its creator when the holder is detached and its stdio is file-bound | `script(1)` plus `setsid(2)`; the `daemon(7)` checklist; `dtach` and `abduco` for the narrower claim that a PTY can be handed to a later client |
+| A PTY master outlives its creator when the holder is detached and its stdio is file-bound | `node-pty` in a process detached with `setsid(2)`; the `daemon(7)` checklist; `dtach` and `abduco` for the narrower claim that a PTY can be handed to a later client |
 | Readiness as an explicit protocol | `sd_notify(READY=1)`, systemd `Type=notify` |
 | started / ready / alive are three questions | Kubernetes `startupProbe` / `readinessProbe` / `livenessProbe` |
 | Do not poll; await an event | `etcd` watch, Kubernetes watch, and Pi's own `agent_settled` boundary |
@@ -190,7 +190,7 @@ Exactly one process may adopt `workspace` handles for a given directory. Other p
 
 1. The earlier 2x2 is gone. Its vertical axis bundled PTY semantics with cross-process persistence, which produced the false rule "persistence requires a carrier process". Persistence is now `scope: workspace`, available to `pipe` bindings, which is the common case.
 2. The horizontal axis is no longer independent. Ownership determines blocking (R1). "Blocking vs non-blocking" is now derived rather than chosen.
-3. PTY and multiplexer are separated. `pty` is a kernel facility reachable with `script(1)`, and it needs no broker at any scope.
+3. PTY and multiplexer are separated. `pty` is a kernel facility reachable with `node-pty` in a detached process, and it needs no broker at any scope.
 4. Readiness, expected-prompt interaction, `lost` state, and PID-reuse-safe identity are now first-class. The prior-art table shows each of them is standard practice that the earlier draft omitted.
 5. **A wait and an ownership are now separate questions** (C9, refined R1), and **a workspace has one writer** (C10). Both come from reading `@earendil-works/pi-durable`, which is not a host this project supports. See `05-durability-and-containment.md` for the translation into `pi-coding-agent` terms.
 6. **The vocabulary is now fixed in one place** (`00-terminology.md`), and the documents are numbered `00` to `06`. `carrier` is retired as a term, and `03-carrier-and-runtime-architecture.md` is now `04-runtime-architecture.md`. The rename is recorded in `05-durability-and-containment.md` §8 so that old links are accounted for.

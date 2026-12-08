@@ -3,11 +3,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keyToBytes } from "../src/core/keys.ts";
+import { ptyInputPath } from "../src/core/spawn.ts";
 import { pty } from "../src/core/platform.ts";
 import { makeRegistry, tempCwd, waitFor } from "./helpers.ts";
 
-async function waitForStdin(dir: string): Promise<void> {
-  assert.equal(await waitFor(() => existsSync(join(dir, "stdin.fifo")), 5000), true, "the pty stdin FIFO must exist");
+async function waitForStdin(dir: string, id: string): Promise<void> {
+  assert.equal(await waitFor(() => existsSync(ptyInputPath(dir, id)), 5000), true, "the pty stdin socket must exist");
 }
 
 test("pty gives the child a terminal and accepts stdin", { skip: !pty }, async () => {
@@ -65,7 +66,7 @@ test("ptyView is the rendered screen, not the raw stream", { skip: !pty }, async
   }
 });
 
-test("a pty does not hand its command an ignored SIGINT", { skip: !pty }, async () => {
+test("a pty does not hand its command an ignored SIGINT", { skip: !pty || process.platform !== "linux" }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     // POSIX gives the child of an asynchronous list SIG_IGN for INT and QUIT, and
@@ -91,7 +92,7 @@ test("a pty cancel interrupts the terminal instead of waiting out the grace peri
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
     const handle = await registry.start({ command: "cat", binding: "pty", scope: "session" });
-    await waitForStdin(handle.log.dir);
+    await waitForStdin(handle.log.dir, handle.id);
     const started = Date.now();
     const results = await registry.cancel({ ids: handle.id, ladder: "graceful", graceMs: 3000 });
     const elapsed = Date.now() - started;
@@ -135,7 +136,7 @@ test("a start request key and a send request key are separate namespaces", { ski
       scope: "session",
       request: "shared-key",
     });
-    await waitForStdin(handle.log.dir);
+    await waitForStdin(handle.log.dir, handle.id);
     const sent = await registry.send({ id: handle.id, text: "abc\n", request: "shared-key", settleMs: 200 });
     assert.equal(sent.wrote, true, "a start record must not answer for a send");
   } finally {
@@ -209,7 +210,7 @@ test("pty accepts key chords through shell_send", { skip: !pty }, async () => {
       binding: "pty",
       scope: "session",
     });
-    await waitForStdin(handle.log.dir);
+    await waitForStdin(handle.log.dir, handle.id);
     await registry.send({ id: handle.id, text: "abc", keys: ["Enter"], settleMs: 400 });
     const result = await registry.awaitHandles({ ids: handle.id, waitMs: 5000 });
     assert.equal(result.settled, true);
@@ -228,7 +229,7 @@ test("a request id makes shell_send replay-safe", { skip: !pty }, async () => {
       binding: "pty",
       scope: "session",
     });
-    await waitForStdin(handle.log.dir);
+    await waitForStdin(handle.log.dir, handle.id);
     const first = await registry.send({ id: handle.id, text: "abc\n", request: "send-1", settleMs: 200 });
     assert.equal(first.wrote, true);
     const second = await registry.send({ id: handle.id, text: "zzz\n", request: "send-1", settleMs: 100 });
@@ -351,6 +352,38 @@ test("a ptyView read is a viewport, and only a byte stream names a next page", {
 
     const bytes = await registry.read({ id: handle.id, stream: "combined", mode: "all" });
     assert.match(bytes.note ?? "", /nextByte/, "a byte stream still names the page after it");
+  } finally {
+    await registry.shutdown("quit");
+  }
+});
+
+test("both bindings name a signal the same way", { skip: !pty || process.platform === "win32" }, async () => {
+  // node-pty reports a signal as a number and keeps exitCode 0 beside it, while
+  // ChildProcess reports a name. Writing either form to exit.json made the live
+  // status path read a signal and the adoption path read a success, so one
+  // execution was "failed" while Pi watched and "completed" after a restart.
+  const registry = makeRegistry(tempCwd("pas-pty-signal-"));
+  try {
+    const ptyHandle = await registry.start({ command: "kill -TERM $$", binding: "pty", scope: "session" });
+    const pipeHandle = await registry.start({ command: "kill -TERM $$", binding: "pipe", scope: "session" });
+    await registry.awaitHandles({ ids: [ptyHandle.id, pipeHandle.id], waitMs: 20000 });
+
+    const fromPty = registry.status({ id: ptyHandle.id }).handles?.[0];
+    const fromPipe = registry.status({ id: pipeHandle.id }).handles?.[0];
+    assert.ok(fromPty && fromPipe);
+    assert.equal(fromPty.signal, "SIGTERM", "a pty signal is a name, not a number");
+    assert.equal(fromPipe.signal, "SIGTERM");
+    assert.equal(fromPty.exitCode, null, "a signal death has no exit code to report");
+    assert.equal(fromPty.status, "failed");
+
+    // Adoption reads exit.json, so the record has to reach the same verdict.
+    const record = JSON.parse(readFileSync(join(ptyHandle.log.dir, "exit.json"), "utf8")) as {
+      exitCode: number | null;
+      signal?: string;
+      endedAt: number;
+    };
+    assert.equal(record.exitCode, null);
+    assert.equal(record.signal, "SIGTERM");
   } finally {
     await registry.shutdown("quit");
   }

@@ -8,6 +8,9 @@ tracks:
   - src/core/platform.ts
   - src/core/linux.ts
   - src/core/darwin.ts
+  - src/core/win32.ts
+  - src/core/pty-supervisor.mjs
+  - src/core/supervisor-control.mjs
   - src/core/identity.ts
   - src/core/containment.ts
 ---
@@ -20,17 +23,17 @@ tracks:
 
 Two bindings, two spawn recipes, one registry. A binding plus a scope is what the word `carrier` used to mean. Keeping the two apart is what allows `workspace` + `pipe` and `workspace` + `pty` to exist at all.
 
-Every execution's output is file-backed from the moment it starts. A `pipe` execution runs under a detached pipe supervisor. The supervisor owns the child's stdout and stderr pipes and writes the log files. A `pty` execution runs under a detached wrapper. The wrapper owns the PTY through `script(1)` and writes the recording to the same directory. Pi stays outside the data path for both bindings. The only scope-dependent part is an fd 3 owner watch. Promotion releases that watch.
+Every execution's output is file-backed from the moment it starts. A `pipe` execution runs under a detached pipe supervisor that owns the child's stdout and stderr pipes. A `pty` execution runs under a detached `node-pty` supervisor that owns the terminal and bounded recording. Pi stays outside the data path for both bindings. The only scope-dependent part is the supervisor's stdin owner watch. Promotion releases that watch.
 
 The registry, the spawn recipes, containment, cancellation and log management form the core. The core knows nothing about Pi's messaging. A settle produces an event. The extension layer decides whether to deliver it as a follow-up message, as a TUI notification, or not at all. That separation buys testability, not host portability. `pi-coding-agent` is the only target. `05-durability-and-containment.md` explains what was read from elsewhere and what was left there.
 
-Platform support is a capability layer, not one OS check. `src/core/platform.ts` reports `procfs`, `signals`, `pty` and the other values the runtime branches on. `src/core/linux.ts` implements identity and containment through procfs. `src/core/darwin.ts` implements the same contract through `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` for environment tags. `identity.ts` and `containment.ts` are portable facades over the selected implementation. The `pty` binding stays Linux-only until the `node-pty` RFC is accepted; `pipe` runs on both platforms.
+Platform support is a capability layer, not one OS check. `src/core/platform.ts` reports `procfs`, `signals`, `pty` and the other values the runtime branches on. `src/core/linux.ts` implements identity and containment through procfs. `src/core/darwin.ts` implements the same contract through `sysctl -n kern.boottime`, one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot, and `ps -E` for environment tags. `identity.ts` and `containment.ts` are portable facades over the selected implementation. `src/core/win32.ts` implements identity through a cached CIM process table and containment through the ppid closure plus `taskkill /T /F`. All three platforms use `node-pty` for `pty`; the optional native backend is loaded only for that binding.
 
 ```
 registry (handles, scopes, waiters, completion log)
    |
    +-- pipe   : detached pipe-supervisor.mjs, child pipes -> stdout/stderr/combined files
-   +-- pty    : detached wrapper, script(1) recording -> combined.log, stdin from a FIFO
+   +-- pty    : detached pty-supervisor.mjs, node-pty recording -> combined.log, stdin from IPC
    |
    +-- log manager : streaming decode, sparse line index, drain-not-kill cap
    +-- supervision : scope exit hooks, cancellation ladder, completion delivery
@@ -42,103 +45,73 @@ registry (handles, scopes, waiters, completion log)
 
 ### 2.1 `pipe`
 
-Every pipe execution, at either scope, is one invocation of `src/core/pipe-supervisor.mjs`:
+Every pipe execution, at either scope, is one invocation of `src/core/pipe-supervisor.mjs`. The shared supervisor launcher passes the execution directory, resolved shell, dialect-specific argument array, owner-watch flag, and log cap:
 
 ```ts
 spawn(process.execPath, [
-  pipeSupervisorPath,
-  dir,                       // execution directory
-  shell,                     // /bin/bash or /bin/sh, or PI_ASYNC_SHELL
-  command,
-  String(maxLogBytes),       // default 100 MiB
-  durable ? "0" : "1",       // 1 = watch the owner, 0 = already durable
+  supervisorPath,
+  dir,
+  shell,
+  JSON.stringify(shellArgs),
+  watch ? "1" : "0",
+  String(maxLogBytes),
 ], {
   cwd,
-  env,                       // filtered ambient env + PI_ASYNC_SHELL_EXEC + PI_ASYNC_SHELL_EXEC_DIR
-  detached: true,            // own session and process group
-  stdio: durable
-    ? ["ignore", "ignore", "ignore"]
-    : ["ignore", "ignore", "ignore", "pipe"],   // fd 3 is the owner watch
+  env,                       // filtered ambient env + execution tag and directory
+  detached: true,
+  stdio: [watch ? "pipe" : "ignore", "ignore", "ignore"],
   windowsHide: true,
 })
 ```
 
-Before the supervisor spawns the command, it writes `pid.json` with its own pid, pgid and start time. The write goes through the shared platform identity module; the shell no longer reads `/proc/<pid>/stat`. It then spawns the command:
+Before spawning the command, the supervisor writes `pid.json` through the shared platform identity module. It then starts the resolved shell directly and owns the child's stdout and stderr pipes:
 
 ```js
-const child = spawn(shell, ["-c", command], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+const child = spawn(shell, JSON.parse(argsArgument), {
+  cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"],
+});
 child.stdout.on("data", (chunk) => append(chunk, stdout));
 child.stderr.on("data", (chunk) => append(chunk, stderr));
 ```
 
-`append` writes to `stdout.log` or `stderr.log` and to `combined.log` in arrival order, up to the cap. Past the cap it keeps consuming the pipes and discards the surplus. It writes `log-cap.json` once. When the child closes, the supervisor seals `exit.json` (`exitCode`, `signal`, `endedAt`) and kills itself. No supervisor outlives its sealed outcome.
+`append` writes to `stdout.log` or `stderr.log` and to `combined.log` in arrival order, up to the cap. Past the cap it keeps consuming the pipes and discards the surplus. It writes `log-cap.json` once. When the child closes, the supervisor seals `exit.json` (`exitCode`, `signal`, `endedAt`) and exits.
 
-The fd 3 watch is the only difference between the scopes. A `session` execution gets a pipe from Pi. The supervisor reads one line from it. `release` means ownership moved to the workspace, so the supervisor stops watching and keeps running. EOF means the owning Pi process died, so the supervisor sends `SIGTERM` to its own process group and `SIGKILL` one second later. The supervisor ignores `SIGTERM`, because a group signal also reaches it. It seals `exit.json` and then kills itself.
+The supervisor's stdin is the only scope-dependent control channel. A `session` execution receives a pipe from Pi. The line `release` means ownership moved to the workspace, so the supervisor stops watching and keeps running. EOF means the owning Pi process died. On POSIX the supervisor signals its process group, then escalates after one second; on Windows it invokes `taskkill /T /F` for the command tree.
 
 ### 2.2 `pty`
 
-One recipe for both scopes. The wrapper is spawned detached and holds no descriptor of Pi's. It owns the PTY through `script(1)`:
+One detached `src/core/pty-supervisor.mjs` serves both scopes on Linux, macOS, and Windows. The supervisor loads the optional `node-pty` module itself, so a missing or incompatible native backend fails that one `pty` request through the startup handshake and never pulls native code into Pi; `pipe` remains available. `spawnPty` records geometry in `pty-size` and passes the same shell arguments and stdin owner-watch flag as the pipe path.
 
-```sh
-#!/bin/sh
-# $1 = exec dir, $2 = 1 when the owner must not be outlived
-d=$1; watch=$2
-# pid.json is written by the Node identity helper before the command
-fifo="$d/stdin.fifo"
-rm -f "$fifo"
-mkfifo "$fifo" || exit 1
-exec 4<>"$fifo"                      # read-write: no EOF, and a later writer can attach
-( trap - INT QUIT; exec script -q -f -e -c "sh $d/pty-launcher.sh" /dev/null <&4 > "$d/combined.log" 2>&1 ) &
-spid=$!
-wd=""
-if [ "$watch" = "1" ]; then
-  ( read -r release <&3; if [ "$release" = "release" ]; then exit 0; fi; kill -TERM "$spid" 2>/dev/null; sleep 1; kill -KILL "$spid" 2>/dev/null ) &
-  wd=$!
-fi
-wait "$spid"
-rc=$?
-[ -n "$wd" ] && kill "$wd" 2>/dev/null
-# exit.json (exit code, end time), write-temp-then-rename
-exit "$rc"
+```js
+const child = pty.spawn(shell, JSON.parse(argsArgument), {
+  cwd: process.cwd(), env: process.env, name: "xterm-256color",
+  cols: Number(cols), rows: Number(rows),
+});
+child.onData((data) => recording.append(data));
 ```
 
-The launcher inside the PTY sizes the terminal and hands over the command:
+The supervisor writes `pid.json` through the shared identity module, sends every `onData` chunk through the bounded writer for `combined.log`, and seals `exit.json` from the PTY exit event. It owns the PTY master directly; no POSIX shell wrapper, generated launcher, `script(1)`, `mkfifo(1)`, or `stty(1)` remains.
 
-```sh
-#!/bin/sh
-stty rows 24 cols 80 2>/dev/null     # the size recorded at spawn time
-exec "$shell" -c "$command"
-```
+Input uses a `net` server in the supervisor. POSIX uses `stdin.sock`, with a short temporary-directory fallback when the workspace path exceeds the Unix socket limit. Windows uses an execution-scoped `\\.\pipe\pi-async-shell-...` name. `shell_send` connects with a write timeout and waits for an acknowledgement, replacing the old FIFO and nonblocking-open loop. The endpoint is published in `pid.json`, so an adopting process connects to the name the supervisor listened on instead of re-deriving one from the directory. Geometry is a `node-pty` constructor argument, and the `pty-size` record keeps replay at the child's dimensions.
 
-Four details are load-bearing. Each one was verified against the kernel rather than assumed:
-
-- **The recording goes to a file.** `script` writes its own stdout. The data path therefore carries no descriptor of Pi's, and Pi's death breaks nothing.
-- **stdin is a FIFO held open read-write.** A read-write handle keeps the child's stdin free of EOF. That holds with no writer attached. A later process can also open the same FIFO for writing. `shell_send` opens it `O_WRONLY|O_NONBLOCK`, so a write with no reader fails fast instead of blocking the caller.
-- **The size is set explicitly.** stdin is a FIFO, so the kernel hands the slave no window size. `stty size` would answer `0 0`. The runtime records the size in `pty-size`, and the launcher applies it, so the child and the replay agree. When stdout is a TTY, the size comes from Pi's terminal. Otherwise the size comes from `COLUMNS`/`LINES`, clamped to 20-500 columns and 4-200 rows. The default is 80x24. One module owns that file: the geometry type, its bounds and its writer live beside the launcher, and the replay reads the record rather than assuming a width. A record that cannot be read is reported as assumed, never presented as the size the program saw.
-- **`script` is pinned to a POSIX shell and its job keeps default signal dispositions.** `script` runs its command through `$SHELL -c`. `SHELL=/bin/sh` then keeps a non-POSIX user shell out of the command's parser, exit code and log. Backgrounding a job makes the shell ignore SIGINT and SIGQUIT in it. That would silently disable ^C through the PTY, so the runtime resets the dispositions before `exec`.
-
-A PTY merges stdout and stderr into one recording. `combined.log` is that terminal recording (CRLF, echoed input). `stdout.log` and `ptyView.log` are symlinks to it. `shell_read` normalizes CRLF by default. `ptyView` replays that recording into the screen it produced. The replay is a view of the byte stream, not a replacement.
-
-The runtime detects completion from the atomic appearance of `exit.json`, which the wrapper writes after `script` returns. The wrapper is the process Pi spawned, so the cancellation ladder owns its pid and process group.
-
-The owner pipe (fd 3) is the only scope-dependent part. A `session` execution gets one, so its EOF tears the PTY down. The execution cannot outlive Pi. A `workspace` execution gets no owner pipe, so it survives and is re-adopted.
+A PTY merges stdout and stderr into one terminal recording. The log manager maps `stdout`, `stderr`, and `ptyView` requests to `combined.log` instead of creating stream symlinks. `ptyView` replays that recording into the rendered screen. ConPTY can synthesize and rewrite control sequences, so Windows replay fidelity requires Windows recordings and acceptance tests; this document records no successful real-Windows run.
 
 ### 2.3 Promotion
 
 `shell_promote({ to: "workspace" })` changes ownership without touching the process:
 
-1. The registry writes `release\n` into the fd 3 owner watch and closes it. The supervisor or wrapper stops watching. The command receives no signal.
-2. It creates a directory symlink `workspace/<id>`. The symlink points at the execution directory under `sessions/`. The workspace adoption scan then sees the record without moving a directory the child still writes into.
+1. The registry writes `release\n` into the supervisor's stdin owner watch and closes it. The command receives no signal.
+2. It creates `workspace/<id>` pointing at the execution directory under `sessions/`: a directory symlink on POSIX or a junction on Windows. The adoption scan sees the record without moving a directory the child still writes into.
 3. When the caller supplies `adopterNotification`, the registry sets `notifyOnCompletion` from it. The registry also sets `scope: "workspace"` and `durable: true` in `meta.json`.
 
-Nothing is respawned. No log file changes. No byte is lost. This is why both bindings promote. From the moment of spawn, the process's stdio already belongs to a detached holder rather than to Pi.
+Nothing is respawned. No log file changes. No byte is lost. Both bindings promote because their stdio belongs to a detached supervisor rather than to Pi.
 
 ---
 
 ## 3. Cancellation Ladder
 
 ```
-graceful:  pty -> write ^C into the stdin FIFO (SIGTERM if it has no reader)
+graceful:  pty -> write ^C into the PTY input IPC endpoint (SIGTERM if it has no reader)
            pipe -> SIGTERM to -pgid
            wait graceMs (default 3s; 1.5s on shutdown, 1s on an abandoned reload handoff)
 
@@ -153,9 +126,9 @@ verify:    empty set
            failure -> status failed + descendant-leak diagnostic
 ```
 
-Signalling a group is a delivery mechanism, not a containment guarantee. `setsid(2)` puts a child in a new session and a new group. After that, `-pgid` reaches nothing. `nohup … &` is an ordinary thing for an agent to type. The group is the cheap graceful path, and it is the only path available where `environ` is unreadable. The tag is the guarantee.
+Signalling a group is a delivery mechanism, not a containment guarantee. `setsid(2)` puts a child in a new session and a new group. After that, `-pgid` reaches nothing. `nohup … &` is an ordinary thing for an agent to type. On POSIX the group is the cheap graceful path, and the tag closes the other observation gaps. Windows has no groups or environment-tag channel: its force fence contains only live ppid descendants, calls `taskkill /PID <pid> /T /F` per observed root, and reports that detached descendants may survive.
 
-The three views cover three different escapes. The tag survives a reparented child but not `env -i`. The ppid tree survives `env -i` but not reparenting. The owned process group survives both, and only `setsid(2)` defeats it. The `since` bound is the leader's start time. A reused group id therefore cannot match a stranger that predates the execution. `05-durability-and-containment.md` §5 gives the provenance and the required test.
+On POSIX the three views cover three different escapes. The tag survives a reparented child but not `env -i`. The ppid tree survives `env -i` but not reparenting. The owned process group survives both, and only `setsid(2)` defeats it. The `since` bound is the leader's start time. A reused group id therefore cannot match a stranger that predates the execution. `05-durability-and-containment.md` §5 gives the provenance and the required test.
 
 Four more rules are essential:
 
@@ -173,16 +146,17 @@ Layout under `.pi/async-shell/{sessions/<sessionId>-<pid>|workspace}/<id>/`:
 | File | Written by | Meaning |
 |---|---|---|
 | `meta.json` | registry, atomic rename | handle, scope, binding, status, identity, byte counts |
-| `stdout.log` | supervisor (pipe) or symlink to `combined.log` (pty) | stdout bytes |
+| `stdout.log` | supervisor (pipe); mapped to `combined.log` (pty) | stdout bytes |
 | `stderr.log` | supervisor (pipe) or empty for pty | stderr bytes |
 | `combined.log` | supervisor (pipe) or the bounded recording writer (pty) | arrival-ordered stream / terminal recording |
-| `ptyView.log` | symlink to `combined.log` (pty only) | recording replayed as a screen |
-| `pty-size` | registry (pty only) | rows and columns given to the PTY |
-| `pid.json` | pipe supervisor (pipe) or Node spawn path (pty) | pid, pgid, start time, written before the command |
-| `exit.json` | supervisor or wrapper | exit code, signal, end time |
+| `ptyView` stream | mapped to `combined.log` (pty only), without a second file | recording replayed as a screen |
+| `pty-size` | spawn path (pty only) | rows and columns given to the PTY |
+| `pid.json` | either supervisor | pid, optional pgid, start time, written before the command |
+| `exit.json` | either supervisor | exit code, signal, end time |
 | `completion.json` | registry | the durable completion record |
 | `log-cap.json` | supervisor or recording writer | the cap was reached |
-| `stdin.fifo`, `pty-wrapper.sh`, `pty-launcher.sh`, `recording-writer.mjs` | wrapper (FIFO) and registry (scripts and writer), pty only | the terminal's stdin and spawn recipe |
+| `stdin.sock` (POSIX, removed at exit) or a Windows named pipe | PTY supervisor | terminal input; its address is published in `pid.json` |
+| `supervisor-ready.json` | PTY supervisor | the PTY exists and accepts input; written once at startup |
 | `.surfaced` | registry (workspace only) | this completion was delivered once |
 
 The cap is a *logging* policy, so it must not become a *process* policy. When `PI_ASYNC_SHELL_MAX_LOG_BYTES` (default 100 MiB) is reached:
@@ -194,7 +168,7 @@ The cap is a *logging* policy, so it must not become a *process* policy. When `P
 
 Step 2 is the step that is easy to get wrong. Linux pipes hold 64 KiB by default. A cap implemented as "stop reading" turns a full pipe into a blocked child. It also turns a logging decision into a hang. This is the single largest behavioural difference from `pi-background-tasks`, whose 20 MiB cap kills the task (`registry.ts:72`, `background-task-runtime.md`).
 
-The cap covers every execution, on both bindings. A `pipe` execution is capped by its supervisor, which owns the pipes at both scopes. A `pty` recording is capped by a bounded writer between `script(1)` and `combined.log`: the writer reads without ever stopping, appends at most the cap, drops the rest and writes `log-cap.json` ([ADR 0007](../adr/0007-bound-the-pty-recording-without-touching-the-process.md)). The retained bytes are the beginning of the recording, because a prefix keeps every cached byte offset in the line index and a rotating file would not. util-linux's own `--output-limit` was measured and rejected: it ends the session, which would turn a full log into a failed command.
+The cap covers every execution, on both bindings. A `pipe` execution is capped by its supervisor, which owns the pipes at both scopes. A `pty` recording is capped by the bounded writer inside `pty-supervisor.mjs`: it consumes every `node-pty` chunk, appends at most the cap, drops the rest and writes `log-cap.json` ([ADR 0007](../adr/0007-bound-the-pty-recording-without-touching-the-process.md)). The retained bytes are the beginning of the recording, because a prefix keeps every cached byte offset in the line index and a rotating file would not. util-linux's own `--output-limit` was measured and rejected: it ends the session, which would turn a full log into a failed command.
 
 Line and byte indexing uses sparse checkpoints every 256 lines. `mode: "offset"` can therefore `pread` instead of scanning. A read checks `signal.aborted` *before* it opens the file. Passing a pre-aborted signal to `createReadStream` raises an unhandled `error` event. That is the bug that `~/.pi/agent/extensions/read-abort-guard.ts` exists to patch.
 
@@ -214,7 +188,7 @@ The registry checks the marker on every log poll. A log poll runs every 250 ms f
 
 A pattern wait is incremental. The registry records a byte offset (0 by default, the current file size for `since: "now"`, or a caller-supplied number). It reads the new bytes, splits them into lines, and keeps the last partial line for the next chunk. A line match reports the line and its byte offset. A partial final line is still output, so a prompt that ends without a newline can satisfy the pattern while the process keeps running. If the execution settles without a match, the wait is satisfied with no `matched` value. The caller learns that the command ended instead of waiting forever.
 
-A `pipe` keeps separate `stdout.log` and `stderr.log`, so `stream: "stderr"` cannot be satisfied by a `stdout` line. A `pty` merges both streams into one recording. Its `stdout.log` is a link to that recording, so both names observe the same bytes there. For a `pty`, `stream: "ptyView"` in a pattern wait reads the same recording file as `combined`. `shell_read` applies the screen model, not a wait.
+A `pipe` keeps separate `stdout.log` and `stderr.log`, so `stream: "stderr"` cannot be satisfied by a `stdout` line. A `pty` merges both streams into one recording. Its `stdout` name maps to that recording, so both names observe the same bytes without a symlink. For a `pty`, `stream: "ptyView"` in a pattern wait reads the same recording file as `combined`. `shell_read` applies the screen model, not a wait.
 
 ---
 
@@ -265,7 +239,7 @@ Running records, nonterminal records, records protected by a loaded handle, and 
 
 **Phase 1 — registry, `pipe`, `session` scope.** The phase ships the handle registry, sealed metadata, and the detached pipe supervisor. That supervisor owns file-bound logs and the drain-not-kill cap. It ships `shell_start`/`await`/`read`/`cancel`/`status`, completion coalescing, `consumedByAwait` suppression, and `/reload` handoff. It ships the containment fence that makes cancellation mean something.
 
-**Phase 2 — `pty`.** The phase ships the detached `script(1)` recipe, the stdin FIFO, `shell_send`, the ready marker and pattern waits, wrapper markers, and `ptyView` reads.
+**Phase 2 — `pty` (historical).** The original phase shipped a POSIX wrapper. The current implementation ships the detached `node-pty` supervisor, IPC input, `shell_send`, the ready marker and pattern waits, and `ptyView` reads.
 
 **Phase 3 — `workspace` scope.** The phase ships workspace adoption and `shell_promote`. It ships the re-adoption scan, `lost` handling, and PID-reuse-safe identity. It ships the writer lock, GC, and the `/async-shell` list.
 

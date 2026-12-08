@@ -29,6 +29,7 @@ design series. A change that is not yet decided belongs in `docs/rfcs/`.
 | `Proposed` | Written and under review. No code depends on it yet. |
 | `Accepted` | The code and `docs/design/` follow it. |
 | `Superseded by NNNN` | Replaced. The file stays, and the link points forward. |
+| `Superseded by RFC NNNN` | Replaced by a decision recorded in `docs/rfcs/`. The file stays, and the link points into the RFC series. |
 | `Rejected` | Considered and not taken. The reasoning is the value. |
 
 A decision is never deleted. Mark it superseded and record what replaced it.
@@ -41,7 +42,7 @@ A decision is never deleted. Mark it superseded and record what replaced it.
 | [0002](0002-retire-the-turn-scope.md) | Retire the `turn` scope and its settle-time forced kill | Accepted |
 | [0003](0003-universal-detached-pipe-supervisor.md) | One detached pipe supervisor for both scopes | Accepted |
 | [0004](0004-remove-the-pane-binding-and-shell-attach.md) | Remove the `pane` binding and `shell_attach` | Accepted |
-| [0005](0005-pty-wrapper-foreground-signal-disposition.md) | Run `script(1)` in the foreground of the PTY wrapper | Accepted |
+| [0005](0005-pty-wrapper-foreground-signal-disposition.md) | Run `script(1)` in the foreground of the PTY wrapper | Superseded by RFC 0004 |
 | [0006](0006-retire-session-promotion.md) | Retire the `to: "session"` promotion direction | Accepted |
 | [0007](0007-bound-the-pty-recording-without-touching-the-process.md) | Bound a `pty` recording with a writer, not with `script(1)` | Accepted |
 | [0008](0008-read-coupling-from-a-matrix.md) | Read coupling from a matrix, and split a module by change reason | Accepted |

@@ -8,7 +8,7 @@ Pi 的受监督异步、后台与交互式 Shell 执行扩展。启动开发服�
 
 [English](README.md)
 
-状态：beta · 0.x，API 可能随次版本变动 · 支持 Linux 与 macOS · 暂不支持 Windows。
+状态：beta · 0.x，API 可能随次版本变动 · 支持 Linux、macOS 与 Windows（阶段 1）。
 
 ## 为什么用 `scope` × `binding` 解构“后台任务”？
 
@@ -36,11 +36,15 @@ Pi 内置的 `bash` 工具会一直阻塞到进程退出，无法驱动常驻开
 | **Pi 被杀并重启后找回日志输出** | 全部丢失（`0/40` 行） | **完整恢复 `40/40` 行**（`scope: "workspace"`） | **其余 8 个扩展全部归零（`0/40` 行）** |
 | **清理失控进程树并保留已有日志** | 仅在轮次中止时强杀 | **信号阶梯优雅退场 + 无受追踪进程存活 + 日志可读** | 1 个无取消工具；1 个取消后丢失全部输出 |
 
+这些数值来自报告中记录的 Linux 运行。尤其是进程树收容结果只属于 POSIX 证据，不构成 Windows 验证。Windows 阶段 1 只验证可观察进程，脱离的后代进程可能存活。
+
 完整的测试方法、各包逐项耗时及能力矩阵见 [bench/REPORT.md](bench/REPORT.md)。
 
 ## 安装与 30 秒极速试用
 
-环境要求：Linux 或 macOS、Node.js 22.19 或更高版本、Pi。PTY 命令还依赖系统自带的 `script(1)`、`mkfifo(1)` 和 `stty(1)`，本版本仅支持 Linux；macOS 上的 `node-pty` 后端设计见 `docs/rfcs/0002-node-pty-pty-backend.md`，当前支持 `pipe` 绑定。
+环境要求：Linux、macOS 或 Windows、Node.js 22.19 或更高版本、Pi。`pty` 绑定在三个平台上都使用可选的 `node-pty` 依赖。没有可用的原生后端时，启动 `pty` 会报告能力错误，`pipe` 仍可使用。
+
+Windows 阶段 1 以 Git Bash 为命令方言，依次从 `PI_ASYNC_SHELL`、Git for Windows 标准安装位置或 `PATH` 解析。PowerShell 与 `cmd.exe` 只是最后兜底，不是 POSIX 兼容方言。Windows 取消使用可观察的父子进程树与 `taskkill /T /F`；`verifiedGone` 只覆盖可观察进程，脱离的后代进程可能存活。本文没有记录真实 Windows 验证已通过的结果。
 
 ```sh
 pi -e npm:pi-async-shell         # 单次会话免安装试用（试一试总没坏处 XD）
@@ -116,8 +120,8 @@ const failures = await shell_read({
 | `shell_await` | 等待进程退出、`$PI_ASYNC_SHELL_EXEC_DIR/ready` 标记文件或输出正则表达式命中。 |
 | `shell_read` | 从 `combined`、`stdout`、`stderr` 或 `ptyView` 流中按 `tail`、`head`、`offset`、`grep` 或有界 `all` 视图读取切片。 |
 | `shell_promote` | 将运行中的 `session` 任务原地提升为 `workspace` 所有权，无需重启进程或迁移日志。 |
-| `shell_send` | 通过持久 stdin FIFO 向 `pty` 任务写入文本或按键（如 `Enter`、`Ctrl+C`、方向键）。 |
-| `shell_cancel` | 执行优雅信号到强制杀死的信号阶梯，并验证整个进程树已彻底退出。 |
+| `shell_send` | 通过持久 stdin socket（Windows 上为命名管道）向 `pty` 任务写入文本或按键（如 `Enter`、`Ctrl+C`、方向键）。 |
+| `shell_cancel` | 执行从优雅到强制的取消阶梯。POSIX 上验证进程树已退出；Windows 上验证可观察进程，并报告较弱的收容保证。 |
 | `shell_status` | 查看单个或全部当前句柄的状态快照（非轮询原语，同步等待请用 `shell_await`）。 |
 
 ## 2 × 2 执行空间：所有权 × I/O 绑定
@@ -127,7 +131,7 @@ const failures = await shell_read({
 | 作用域 \ 绑定 | `binding: "pipe"`（默认 — 落盘 `stdout`、`stderr`、`combined`；无 stdin） | `binding: "pty"`（落盘真实终端，支持 `shell_send` 与 `ptyView` 画面） |
 |---|---|---|
 | **`scope: "session"`**（默认 — 跨轮次和 `/reload` 存活；单次 `pi -p` 中未就绪工作拖住落定边界；随会话退出回收） | **伴随服务。** 绑定当前 Pi 会话的开发服务器、watcher 或测试运行。 | **Agent 驱动的交互程序。** 随当前会话一同清理的交互式提示符或 REPL。 |
-| **`scope: "workspace"`**（跨 Pi 退出或崩溃存活；由该工作区的后续会话自动接管） | **持久批处理。** 数小时构建、训练或迁移任务，日志与进程跨 Pi 重启保留。 | **常驻终端。** 跨 Pi 重启存活且仍可通过 FIFO 继续输入按键的长生命周期终端。 |
+| **`scope: "workspace"`**（跨 Pi 退出或崩溃存活；由该工作区的后续会话自动接管） | **持久批处理。** 数小时构建、训练或迁移任务，日志与进程跨 Pi 重启保留。 | **常驻终端。** 跨 Pi 重启存活且仍可通过 socket 继续输入按键的长生命周期终端。 |
 
 ## 文档导航
 

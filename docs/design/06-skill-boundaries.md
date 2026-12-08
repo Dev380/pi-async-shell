@@ -48,7 +48,7 @@ Keep contributor rows out of skills/async-shell/SKILL.md. Put short maintainer s
 
 The daily skill may describe observable behavior without internal names. It can explain print/JSON settlement, completion delivery, and capped-log prefix semantics.
 
-Keep internal hook and mechanism names in maintainer material. Examples include agent_before_settle, session_shutdown, consumedByAwait, pipe-supervisor.mjs, recording-writer.mjs, and script(1).
+Keep internal hook and mechanism names in maintainer material. Examples include agent_before_settle, session_shutdown, consumedByAwait, pipe-supervisor.mjs, pty-supervisor.mjs, and recording-writer.mjs.
 
 Keep user recovery fields in daily material. lost, workspaceOwner, and bytes.capReached drive user decisions. Their presence does not make the skill maintainer-oriented.
 

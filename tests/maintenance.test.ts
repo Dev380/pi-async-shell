@@ -74,10 +74,10 @@ test("platform capabilities select the supported implementation", () => {
   assert.equal(capabilitiesFor("linux").procfs, true);
   assert.equal(capabilitiesFor("darwin").procfs, false);
   assert.equal(capabilitiesFor("darwin").signals, true);
-  assert.equal(capabilitiesFor("win32").supported, false);
+  assert.equal(capabilitiesFor("win32").supported, true);
   assert.doesNotThrow(() => assertSupported("linux"));
   assert.doesNotThrow(() => assertSupported("darwin"));
-  assert.throws(() => assertSupported("win32"), /does not support win32/);
+  assert.doesNotThrow(() => assertSupported("win32"));
 });
 
 test("runtime directories are owner-only", () => {

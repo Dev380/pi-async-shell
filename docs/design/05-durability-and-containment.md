@@ -9,6 +9,7 @@ tracks:
   - src/core/platform.ts
   - src/core/linux.ts
   - src/core/darwin.ts
+  - src/core/win32.ts
 ---
 
 # 05. What Pi Durable Suggests, Translated
@@ -98,25 +99,27 @@ Its interface document turns that into a required test. The requirement is what 
 
 The test exists because a process group is escapable. `setsid(2)` creates a new session and a new group. A signal to `-pgid` afterwards reaches nothing. That was a real hole in this project's own cancellation ladder. An execution that started a server through `nohup ... &` would have reported a clean cancel. The server would have kept running.
 
-Adopted: group **and** tag, not either. The group is the cheap graceful path. It is the only path where `environ` is unreadable. The tag is the containment guarantee. Cancel and timeout trigger fencing at every scope. Owner exit triggers it only for `session`, because a `workspace` handle has no owner watch. That mechanism makes `session` leak-free and leaves `workspace` adoptable.
+On Linux and macOS, the design adopts group **and** tag, not either. The group is the cheap graceful path. It is the only path where `environ` is unreadable. The tag is the strongest containment channel. Cancel and timeout trigger fencing at every scope. Owner exit triggers it only for `session`, because a `workspace` handle has no owner watch. Subject to the detection floor below, that mechanism contains `session` work and leaves `workspace` adoptable.
 
-The three views are platform implementations behind one contract. `src/core/linux.ts` reads `/proc/*/environ`, `/proc/<pid>/stat` and the procfs process table. `src/core/darwin.ts` reads environment tags through `ps -E`, and takes the ppid tree and process groups from one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot. `identity.ts` and `containment.ts` select the implementation from `src/core/platform.ts`; the fence algorithm itself is shared in `containment-core.ts`.
+Linux and macOS provide three views behind one contract. `src/core/linux.ts` reads `/proc/*/environ`, `/proc/<pid>/stat` and the procfs process table. `src/core/darwin.ts` reads environment tags through `ps -E`, and takes the ppid tree and process groups from one `ps -axo pid=,ppid=,pgid=,lstart=` snapshot. `identity.ts` and `containment.ts` select the implementation from `src/core/platform.ts`; the fence algorithm itself is shared in `containment-core.ts`.
+
+Windows phase 1 reads a CIM process snapshot, cached for 250 ms, and retains only the ppid-descendant view. It has no environment-tag or process-group view. `taskkill /PID <pid> /T /F` kills each observed root tree, and `verifiedGone` reports only what a later snapshot can verify. A detached descendant may survive. Job Objects remain phase 2.
 
 ---
 
 ## 6. Honest Limits
 
 - **Cancellation is not rollback.** Stopping `pnpm publish`, a migration or a `git push` half-way does not undo what already ran. Processes are contained. Effects are not transactional.
-- **Containment has a detection floor.** A process can clear its tag and leave the tree before the next scan. That process is not found. The scan interval is the bound, and the document states it rather than hiding it.
+- **Containment has a detection floor.** On POSIX, a process can clear its tag and leave the tree and its owned process groups before the next scan. That process is not found. On Windows, any descendant that detaches from the observable parent/child tree is outside the phase 1 guarantee. The scan interval and platform capability are the bounds, and the document states them rather than hiding them.
 - **A kill list is not proof of death.** It records what the runtime tagged and tracked. Identity rechecks may skip a pid that exited and was reused. That direction errs safe.
 - **`lost` is a real outcome.** A `workspace` handle can have no exit record. When liveness stays unproven, the answer is `lost`, never `completed`.
 - **`unknown` is a real outcome.** A `shell_start` or `shell_send` interrupted after its intent record leaves the effect unknown. The honest answer is `unknown`, never a silent duplicate.
 - **A terminal viewport is not a log.** What a terminal displayed includes overwrites and cursor addressing. It is not evidence of the byte stream.
-- **The cap is one policy on two bindings.** A `pipe` execution stops recording at `PI_ASYNC_SHELL_MAX_LOG_BYTES` and keeps draining its pipes. A `pty` recording stops growing at the same cap because a bounded writer sits between `script(1)` and the file, and that writer keeps reading. Nothing kills the process in either case, and `util-linux`'s own `--output-limit`, which would, was rejected (ADR 0007).
+- **The cap is one policy on two bindings.** A `pipe` execution stops recording at `PI_ASYNC_SHELL_MAX_LOG_BYTES` and keeps draining its pipes. A `pty` recording stops growing at the same cap because the supervisor keeps consuming `node-pty` output while its bounded writer discards the surplus. Nothing kills the process in either case. The old `util-linux` `--output-limit`, which would kill it, was rejected (ADR 0007).
 - **The wait is bounded by the host.** `shell_await` cannot exceed 50000 ms. A tool call cannot be suspended. A longer wait ends the turn rather than increasing `waitMs`. A resident session parks until completion. A single-shot host holds `agent_before_settle` for live, unready `session` executions with notification and triggering enabled, then delivers their records and continues. Ready and non-waking work remains subject to final shutdown; work that must outlive that exit belongs to `workspace`.
-- **Platform support is capability-based.** Linux uses procfs; macOS uses `sysctl` and `ps`. Both provide `(boot_id, pid, start)` identity, process-group signals, and the tag/ppid/group fence. Windows is unsupported and fails with an explicit error instead of returning an empty process tree.
+- **Platform support is capability-based.** Linux uses procfs, macOS uses `sysctl` and `ps`, and Windows uses CIM `CreationDate` plus an uptime-derived boot id. All three provide `(boot_id, pid, start)` identity. Linux and macOS provide process-group signals and the tag/ppid/group fence; Windows phase 1 provides only the ppid closure and `taskkill`, with the weaker guarantee named in every cancellation result.
 - **macOS start time has one-second precision.** `lstart` has no sub-second field. A pid reused within the same second can therefore look like the same process, where Linux clock ticks would separate it. The boot id still separates a reboot.
-- **`pty` is Linux-only in this release.** The wrapper depends on util-linux `script(1)` flags. macOS `pty` waits for the `node-pty` RFC; `pipe` is the supported macOS binding.
+- **`pty` depends on an optional native backend.** All three platforms use `node-pty`. A missing or incompatible backend makes `shell_start` fail with a capability error for `pty` only; `pipe` remains available. ConPTY rewrites terminal control sequences, so Windows `ptyView` fidelity requires Windows recordings and acceptance tests. No successful real-Windows run is recorded here.
 
 ---
 

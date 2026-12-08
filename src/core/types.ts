@@ -173,7 +173,7 @@ export interface ProcStat {
   pid: number;
   state: string;
   ppid: number;
-  pgid: number;
+  pgid?: number;
   start: number;
 }
 
@@ -185,7 +185,7 @@ export interface ProcIdentity extends ProcessIdentity {
 export interface ProcEntry {
   pid: number;
   ppid: number;
-  pgid: number;
+  pgid?: number;
   start: number;
   state: string;
 }

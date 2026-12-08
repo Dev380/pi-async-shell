@@ -31,8 +31,8 @@ detached and file-bound.
 Every `pipe` execution runs under `src/core/pipe-supervisor.mjs`, detached, with
 its child's stdout and stderr owned by that supervisor and written to
 `stdout.log`, `stderr.log` and `combined.log`. The only scope difference is an
-fd 3 owner watch. Promotion writes `release` into that watch; the supervisor stops
-watching and the command is untouched.
+owner watch on the supervisor's stdin. Promotion writes `release` into that watch;
+the supervisor stops watching and the command is untouched.
 
 ## Consequences
 

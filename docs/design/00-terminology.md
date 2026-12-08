@@ -140,9 +140,9 @@ This document is normative. It carries no **[Fact]** / **[Inference]** / **[Reco
 
 ### pty
 
-**Definition.** Binding. The child receives a PTY slave as its controlling terminal. The PTY master lives in a detached `script(1)` process, not in Pi.
+**Definition.** Binding. The child receives a PTY slave as its controlling terminal. The PTY master lives in a detached supervisor process that runs `node-pty`, not in Pi.
 
-**Not** a multiplexer. `script(1)` supplies the PTY with no external broker and no attach protocol.
+**Not** a multiplexer. `node-pty` opens the PTY in-process and the detached supervisor holds it. There is no external broker and no attach protocol.
 
 **Used in** `01-overview.md` §4, R2. `04-runtime-architecture.md` §2.2.
 
@@ -158,23 +158,23 @@ This document is normative. It carries no **[Fact]** / **[Inference]** / **[Reco
 
 **Definition.** The endpoint that some process must keep reading for the child to make progress. Its location decides persistence.
 
-**Not** a socket, and not a name. A master is a file descriptor, and a file descriptor dies with the process that holds it. That is why the `pty` binding puts the master in a detached `script(1)` process rather than in Pi (R2).
+**Not** a socket, and not a name. A master is a file descriptor, and a file descriptor dies with the process that holds it. That is why the `pty` binding puts the master in a detached `node-pty` supervisor rather than in Pi (R2).
 
 **Used in** `01-overview.md` R2. `04-runtime-architecture.md` §2.2.
 
 ### detached holder
 
-**Definition.** A process in its own session, with no file descriptor inherited from Pi, that owns the PTY master for a `pty` execution. `script(1)` started by a detached wrapper is one.
+**Definition.** A process in its own session, with no file descriptor inherited from Pi, that owns the PTY master for a `pty` execution. The detached supervisor that runs `node-pty` is one.
 
 **Not** a broker. It serves exactly one execution and offers no client protocol, so nothing can attach to it (R3).
 
 **Used in** `01-overview.md` §2 and R2. `04-runtime-architecture.md` §2.2.
 
-### stdin FIFO
+### stdin socket
 
-**Definition.** The named pipe a `pty` execution reads its stdin from. The wrapper holds it open read-write. When no writer is attached, the child never sees EOF. Any process — including a later Pi — can open it for writing.
+**Definition.** The IPC endpoint a `pty` execution reads its input from: a Unix domain socket on POSIX, a named pipe on Windows, both owned by the PTY supervisor. Its address is published in `pid.json`, so a later Pi writes to the endpoint the supervisor actually listened on instead of re-deriving a name.
 
-**Not** a control channel. It carries the bytes a terminal would receive. `shell_send` is the only writer. A write with no reader fails rather than blocks.
+**Not** a control channel. It carries the bytes a terminal would receive. `shell_send` is the only writer, and the supervisor acknowledges each write, so "nobody is listening" is a reported `wrote: false` rather than a hang.
 
 **Used in** `01-overview.md` R2. `04-runtime-architecture.md` §2.2 and §5.
 
@@ -194,9 +194,17 @@ This document is normative. It carries no **[Fact]** / **[Inference]** / **[Reco
 
 **Used in** `04-runtime-architecture.md` §2.1 and §4.
 
+### PTY supervisor
+
+**Definition.** The detached Node process `src/core/pty-supervisor.mjs` that owns a `pty` execution. It opens the PTY through `node-pty`, appends every chunk through the bounded writer for `combined.log`, serves the stdin socket, and seals `exit.json` from the PTY exit event.
+
+**Not** a second supervisor design. It shares the owner watch, the identity record, the exit record and the kill ladder with the pipe supervisor. It exists because only the process that opened the PTY can keep its master.
+
+**Used in** `04-runtime-architecture.md` §2.2.
+
 ### owner watch
 
-**Definition.** The fd 3 pipe a `session` execution's supervisor or PTY wrapper reads. EOF means the owning Pi process died, and the execution must be torn down. The single line `release` means ownership moved to the workspace, and the execution must keep running.
+**Definition.** The stdin pipe a `session` execution's supervisor reads. EOF means the owning Pi process died, and the execution must be torn down. The single line `release` means ownership moved to the workspace, and the execution must keep running.
 
 **Not** a data channel. It carries one control decision. It exists because "the owner died" and "the owner promoted me" are indistinguishable from a closed file descriptor alone.
 
@@ -402,13 +410,13 @@ This document is normative. It carries no **[Fact]** / **[Inference]** / **[Reco
 
 **Definition.** `PI_ASYNC_SHELL_MAX_LOG_BYTES`, default 100 MiB. When the pipe supervisor reaches the cap, it stops appending, keeps draining the pipes, and writes `log-cap.json`.
 
-**Not** a process policy. Reaching the cap never ends the execution. This is the single largest behavioural difference from `pi-background-tasks`, whose 20 MiB cap kills the task. The cap covers every `pipe` execution, at both scopes, because every pipe execution is file-backed through the supervisor. It does not cover a `pty` recording: `script(1)` writes that file directly, so it grows until an operator or the filesystem stops it.
+**Not** a process policy. Reaching the cap never ends the execution. This is the single largest behavioural difference from `pi-background-tasks`, whose 20 MiB cap kills the task. The cap covers every `pipe` execution, at both scopes, because every pipe execution is file-backed through the supervisor. It covers a `pty` recording too: the PTY supervisor appends through the same bounded writer, so the recording stops at the cap while the terminal keeps running.
 
 **Used in** C5. `04-runtime-architecture.md` §4.
 
 ### durable output
 
-**Definition.** The on-disk logs `stdout.log`, `stderr.log`, `combined.log` and `ptyView.log` under the execution directory.
+**Definition.** The on-disk logs under the execution directory: `stdout.log` and `stderr.log` for a `pipe` execution, and `combined.log` for either binding. A `pty` execution records one stream, so `stdout` and `ptyView` name `combined.log` rather than a second file.
 
 **Not** the model's context. A bounded, requested slice enters the context through `shell_read`. The full log stays on disk.
 

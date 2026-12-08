@@ -36,7 +36,7 @@ export function bootId(): string {
  * `/proc/<pid>/stat` field 22 is the process start time. The comm field can
  * contain spaces and parentheses, so parsing starts after the last ')'.
  */
-export function readProcess(pid: number): ProcStat | undefined {
+export function readProcess(pid: number): (ProcStat & { pgid: number }) | undefined {
   let raw: string;
   try {
     raw = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -78,8 +78,8 @@ export function identityAlive(identity: ProcessIdentity | undefined): boolean {
   return stat.start === identity.start;
 }
 
-export function listProcesses(): ProcEntry[] {
-  const out: ProcEntry[] = [];
+export function listProcesses(): (ProcEntry & { pgid: number })[] {
+  const out: (ProcEntry & { pgid: number })[] = [];
   let names: string[];
   try {
     names = readdirSync("/proc");

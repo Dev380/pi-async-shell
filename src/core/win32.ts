@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: 2026 Zhuocheng-Lang
+// SPDX-License-Identifier: MPL-2.0
+
+import { execFileSync } from "node:child_process";
+import { uptime } from "node:os";
+import { createContainment, type ContainmentIdentity } from "./containment-core.ts";
+import type { ProcEntry, ProcIdentity, ProcessIdentity } from "./types.ts";
+
+export type ExecFile = (file: string, args: readonly string[]) => string;
+const nodeExec: ExecFile = (file, args) => execFileSync(file, [...args], {
+  encoding: "utf8", windowsHide: true, timeout: 5000, maxBuffer: 16 * 1024 * 1024,
+});
+
+// Normalize DateTime before JSON conversion: Windows PowerShell otherwise
+// emits a different date representation from newer PowerShell versions.
+const query = [
+  "$ErrorActionPreference = 'Stop'",
+  "$rows = @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{Name='CreationDate';Expression={ if ($null -ne $_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } }})",
+  "ConvertTo-Json -InputObject $rows -Compress",
+].join("; ");
+
+/** An ISO UTC timestamp from the query, or a CIM_DATETIME with a minute offset. */
+export function parseCreationDate(value: string): number | undefined {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\.(\d{6})([+-])(\d{3})$/.exec(value);
+  if (m) {
+    const utc = parseCreationDate(m.slice(1, 4).join("-") + "T" + m.slice(4, 7).join(":") + "." + m[7] + "Z");
+    return utc === undefined ? undefined : utc - (m[8] === "+" ? 1 : -1) * Number(m[9]) * 60_000;
+  }
+  const iso = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.\d{3,7}Z$/.exec(value);
+  if (!iso) return undefined;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || !date.toISOString().startsWith(iso[1] + ".")) return undefined;
+  return date.getTime();
+}
+
+export function parseCimProcesses(raw: string): ProcEntry[] {
+  const value: unknown = JSON.parse(raw.trim() || "[]");
+  const rows = Array.isArray(value) ? value : [value];
+  return rows.flatMap((row) => {
+    if (!row || typeof row !== "object") return [];
+    const { ProcessId: pid, ParentProcessId: ppid, CreationDate } = row as Record<string, unknown>;
+    const start = typeof CreationDate === "string" ? parseCreationDate(CreationDate) : undefined;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 1 ||
+        typeof ppid !== "number" || !Number.isInteger(ppid) || ppid < 0 || start === undefined) return [];
+    return [{ pid, ppid, start, state: "?" }];
+  });
+}
+
+export function createWin32Identity(exec: ExecFile = nodeExec, now = () => performance.now()): ContainmentIdentity & { refresh(): void } {
+  let cachedBootId: string | undefined;
+  let snapshot: ProcEntry[] = [];
+  let byPid = new Map<number, ProcEntry>();
+  let expires = -Infinity;
+
+  function bootId(): string {
+    return cachedBootId ??= String(Math.round((Date.now() - uptime() * 1000) / 10_000));
+  }
+
+  function listProcesses(): ProcEntry[] {
+    if (now() >= expires) {
+      snapshot = parseCimProcesses(exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query]));
+      byPid = new Map(snapshot.map((row) => [row.pid, row]));
+      expires = now() + 250;
+    }
+    return snapshot;
+  }
+
+  function readProcess(pid: number): ProcEntry | undefined {
+    listProcesses();
+    return byPid.get(pid);
+  }
+
+  function processIdentity(pid: number): ProcIdentity | undefined {
+    const row = readProcess(pid);
+    return row && { bootId: bootId(), pid, start: row.start };
+  }
+
+  function identityAlive(identity: ProcessIdentity | undefined): boolean {
+    return !!identity && identity.bootId === bootId() && readProcess(identity.pid)?.start === identity.start;
+  }
+
+  function descendantsOf(roots: readonly ProcessIdentity[]): number[] {
+    if (!roots.length) return [];
+    const byParent = new Map<number, ProcEntry[]>();
+    for (const row of listProcesses()) {
+      let children = byParent.get(row.ppid);
+      if (!children) byParent.set(row.ppid, children = []);
+      children.push(row);
+    }
+    const seen = new Set<number>();
+    const queue = roots.filter((root) => root.bootId === bootId() && byPid.get(root.pid)?.start === root.start);
+    for (const parent of queue) {
+      if (seen.has(parent.pid)) continue;
+      seen.add(parent.pid);
+      for (const child of byParent.get(parent.pid) ?? []) {
+        // A parent PID can outlive its original owner in the CIM table.
+        if (child.start >= parent.start) queue.push({ ...parent, pid: child.pid, start: child.start });
+      }
+    }
+    return [...seen];
+  }
+
+  return { bootId, readProcess, processIdentity, pgidOf: () => undefined, identityAlive,
+    listProcesses, descendantsOf, groupMembers: () => [], taggedPids: () => [],
+    refresh: () => { expires = -Infinity; } };
+}
+
+const defaultIdentity = createWin32Identity();
+export const { bootId, readProcess, processIdentity, pgidOf, identityAlive, listProcesses,
+  descendantsOf, groupMembers, taggedPids } = defaultIdentity;
+
+export const WINDOWS_CONTAINMENT_NOTE = "Windows containment only verifies observed processes; detached descendants may survive.";
+
+export function createWin32Containment(identity = createWin32Identity(), exec: ExecFile = nodeExec) {
+  return createContainment(identity, {
+    processGroups: false,
+    verificationNote: WINDOWS_CONTAINMENT_NOTE,
+    refresh: identity.refresh,
+    postKill(roots) {
+      const covered = new Set<number>();
+      for (const root of roots) {
+        if (root.pid === process.pid || covered.has(root.pid) || !identity.identityAlive(root)) continue;
+        const tree = identity.descendantsOf([root]);
+        // One observed tree is one taskkill unit, even if taskkill reports an
+        // error. A refreshed round can still kill descendants left orphaned
+        // by an ancestor that exited; do not fan out over the stale snapshot.
+        for (const pid of tree) covered.add(pid);
+        if (tree.includes(process.pid)) continue;
+        try {
+          exec("taskkill.exe", ["/PID", String(root.pid), "/T", "/F"]);
+        } catch {
+          // A root may exit between the snapshot and taskkill, or access may
+          // be denied. Only a subsequent snapshot can prove it disappeared.
+        }
+      }
+      identity.refresh();
+    },
+  });
+}
+
+export const { fence, signalGroup, verifyGone } = createWin32Containment(defaultIdentity);

@@ -3,17 +3,17 @@
 
 import { spawn } from "node:child_process";
 import {
-  createReadStream,
   createWriteStream,
   renameSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { processIdentity } from "./identity.ts";
+import { exitRecord } from "./records.ts";
+import { killWindowsTree, signalGroup, watchOwner, writeSupervisorIdentity } from "./supervisor-control.mjs";
 
-const [dir, shell, command, capArgument, watchArgument] = process.argv.slice(2);
-if (!dir || !shell || command === undefined) {
-  throw new Error("usage: pipe-supervisor.mjs <dir> <shell> <command> <capBytes> <watch>");
+const [dir, shell, argsArgument, watchArgument, capArgument] = process.argv.slice(2);
+if (!dir || !shell || argsArgument === undefined) {
+  throw new Error("usage: pipe-supervisor.mjs <dir> <shell> <argsJson> <watch> <capBytes>");
 }
 const capBytes = Math.max(0, Number.isFinite(Number(capArgument)) ? Math.trunc(Number(capArgument)) : 10 * 1024 * 1024);
 const watch = watchArgument === "1";
@@ -26,17 +26,7 @@ function writeJsonAtomic(name, value) {
   renameSync(temporary, path);
 }
 
-function identity() {
-  const own = processIdentity(process.pid);
-  if (!own) throw new Error("cannot read own process identity");
-  writeJsonAtomic("pid.json", {
-    pid: own.pid,
-    pgid: own.pgid,
-    starttime: own.start,
-    bootId: own.bootId,
-  });
-}
-identity();
+writeSupervisorIdentity(dir);
 
 // Command output is plaintext and can hold anything the command printed, so the
 // files are owner-only even when the surrounding umask is permissive.
@@ -66,75 +56,47 @@ function append(chunk, stream) {
   }
 }
 
-const child = spawn(shell, ["-c", command], {
+const child = spawn(shell, JSON.parse(argsArgument), {
   cwd: process.cwd(),
+  windowsHide: true,
+  windowsVerbatimArguments: process.platform === "win32" && /(?:^|[\\/])cmd(?:\.exe)?$/i.test(shell),
   env: process.env,
   stdio: ["ignore", "pipe", "pipe"],
 });
 child.stdout.on("data", (chunk) => append(chunk, stdout));
 child.stderr.on("data", (chunk) => append(chunk, stderr));
 
-let released = !watch;
-let settled = false;
 /** @type {NodeJS.Timeout | undefined} */
 let killTimer;
-/** @type {import("node:fs").ReadStream | undefined} */
-let owner;
-// A group signal also reaches this supervisor. Ignore TERM long enough to seal
-// the exit record; registry cancellation still escalates to KILL when needed.
+// Ignore TERM long enough to seal the exit record.
 process.on("SIGTERM", () => undefined);
-
-function terminateGroup() {
-  if (settled || released) return;
-  try {
-    process.kill(-process.pid, "SIGTERM");
-  } catch {
-    try { child.kill("SIGTERM"); } catch { /* already gone */ }
+const stopWatching = watchOwner(watch, () => {
+  if (!child.pid) return;
+  if (process.platform === "win32") {
+    killWindowsTree(child.pid);
+    return;
   }
-  clearTimeout(killTimer);
-  killTimer = setTimeout(() => {
-    try { process.kill(-process.pid, "SIGKILL"); } catch { /* already gone */ }
-  }, 1000);
+  signalGroup(process.pid, "SIGTERM");
+  killTimer = setTimeout(() => signalGroup(process.pid, "SIGKILL"), 1000);
   killTimer.unref();
-}
-
-if (watch) {
-  const ownerStream = createReadStream("", { fd: 3, autoClose: true });
-  owner = ownerStream;
-  let control = "";
-  ownerStream.on("data", (chunk) => {
-    control += chunk.toString("utf8");
-    if (!control.includes("release")) return;
-    released = true;
-    clearTimeout(killTimer);
-    ownerStream.destroy();
-  });
-  ownerStream.on("end", () => { if (!released) terminateGroup(); });
-  ownerStream.on("error", () => { if (!released) terminateGroup(); });
-}
+});
 
 /** @param {import("node:fs").WriteStream} stream */
 function closeStream(stream) {
   return new Promise((resolve) => stream.end(resolve));
 }
 
-let outcome;
+/** @type {Promise<{exitCode: number | null, signal: NodeJS.Signals | null, error?: string}>} */
 const outcomePromise = new Promise((resolve) => {
   child.once("error", (error) => resolve({ exitCode: null, signal: null, error: String(error) }));
   child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
 });
 child.once("error", () => undefined);
-outcome = await outcomePromise;
-settled = true;
+const outcome = await outcomePromise;
 clearTimeout(killTimer);
-owner?.destroy();
+stopWatching();
 await Promise.all([closeStream(stdout), closeStream(stderr), closeStream(combined)]);
 writeJsonAtomic("exit.json", {
-  exitCode: outcome.exitCode,
-  signal: outcome.signal,
-  endedAt: Date.now(),
+  ...exitRecord(outcome.exitCode, outcome.signal),
   ...(outcome.error ? { error: outcome.error } : {}),
 });
-// A signal watcher used by the owner-loss protocol must never leave a live
-// supervisor behind after its durable outcome is sealed.
-process.kill(process.pid, "SIGKILL");

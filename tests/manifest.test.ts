@@ -14,6 +14,9 @@ type Manifest = {
   name?: string;
   repository?: { url?: string };
   pi?: { image?: string };
+  os?: string[];
+  optionalDependencies?: Record<string, string>;
+  scripts?: Record<string, string>;
 };
 
 function manifest(): Manifest {
@@ -25,6 +28,15 @@ function githubRepo(url: string): { owner: string; repo: string } | null {
   const match = /github\.com[/:]([^/]+)\/([^/#?]+?)(?:\.git)?(?:[#?].*)?$/.exec(url);
   return match ? { owner: match[1], repo: match[2] } : null;
 }
+
+test("Windows installs are allowed and the native PTY backend is pinned and optional", () => {
+  const pkg = manifest();
+  assert.deepEqual(pkg.os, ["linux", "darwin", "win32"]);
+  assert.equal(pkg.optionalDependencies?.["node-pty"], "1.1.0");
+  for (const hook of ["preinstall", "install", "postinstall"]) {
+    assert.equal(pkg.scripts?.[hook], undefined, `${hook} must not download a binary`);
+  }
+});
 
 test("the manifest declares a gallery preview for pi.dev", (t) => {
   const image = manifest().pi?.image;

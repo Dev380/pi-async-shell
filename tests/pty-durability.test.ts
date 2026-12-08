@@ -61,7 +61,7 @@ async function adoptAndDrive(cwd: string, record: Record, logPath: string, bindi
   const adopter = new ShellRegistry({
     cwd,
     sessionId: "adopter",
-    env: { ...process.env, PI_ASYNC_SHELL: "/bin/sh" },
+    env: { ...process.env, PI_ASYNC_SHELL: process.platform === "win32" ? undefined : "/bin/sh" },
   });
   try {
     const lock = acquireWorkspaceLock(adopter.paths, "adopter");
@@ -74,7 +74,7 @@ async function adoptAndDrive(cwd: string, record: Record, logPath: string, bindi
 
     if (binding === "pty") {
       const sent = await adopter.send({ id: record.id, text: "after-restart\n", settleMs: 400 });
-      assert.equal(sent.wrote, true, "stdin must still reach the child through the FIFO");
+      assert.equal(sent.wrote, true, "stdin must still reach the child through the socket");
       assert.equal(
         await waitFor(() => readFileSync(logPath, "utf8").includes("got:after-restart"), 10_000),
         true,
@@ -144,7 +144,7 @@ test("an unpromoted session pty stops when its owner is killed", { timeout: 30_0
 
   child.kill("SIGKILL");
   // Prove the tagged tree is gone instead of inferring it from a quiet log.
-  assert.equal(await waitFor(() => taggedPids(record.id).length === 0, 15_000), true, "fd 3 EOF must tear down the terminal tree");
+  assert.equal(await waitFor(() => taggedPids(record.id).length === 0, 15_000), true, "stdin EOF must tear down the terminal tree");
   const before = countTicks(logPath);
   await sleep(150);
   assert.equal(countTicks(logPath), before, "a dead terminal must not keep recording ticks");
@@ -157,7 +157,7 @@ test("an unpromoted session pipe stops when its owner is killed", { timeout: 30_
   assert.equal(await waitFor(() => countTicks(logPath) >= 3, 15_000), true);
 
   child.kill("SIGKILL");
-  assert.equal(await waitFor(() => taggedPids(record.id).length === 0, 15_000), true, "fd 3 EOF must tear down the pipe tree");
+  assert.equal(await waitFor(() => taggedPids(record.id).length === 0, 15_000), true, "stdin EOF must tear down the pipe tree");
   const before = countTicks(logPath);
   await sleep(150);
   assert.equal(countTicks(logPath), before, "a dead pipe execution must not keep recording ticks");

@@ -1,19 +1,36 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { readdirSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  exitRecord,
   readDeltaSync,
   readJson,
   requestFileName,
   sanitizeRequest,
   sizeOf,
-  writeFifo,
+  writePtyInput,
   writeJsonAtomic,
   writeJsonAtomicSync,
 } from "../src/core/records.ts";
-import { tempCwd, waitFor } from "./helpers.ts";
+import { tempCwd } from "./helpers.ts";
+
+test("the exit record names a signal and drops a contradictory exit code", () => {
+  // node-pty reports a number and keeps exitCode 0 beside a fatal signal. Both
+  // readings of the same record have to agree, so the shape is normalized once.
+  assert.deepEqual(exitRecord(0, 15, 7), { exitCode: null, signal: "SIGTERM", endedAt: 7 });
+  assert.deepEqual(exitRecord(0, "SIGKILL", 7), { exitCode: null, signal: "SIGKILL", endedAt: 7 });
+  // A clean exit has no signal at all: node-pty says 0, ChildProcess says null.
+  assert.deepEqual(exitRecord(0, 0, 7), { exitCode: 0, endedAt: 7 });
+  assert.deepEqual(exitRecord(0, null, 7), { exitCode: 0, endedAt: 7 });
+  assert.deepEqual(exitRecord(0, undefined, 7), { exitCode: 0, endedAt: 7 });
+  assert.deepEqual(exitRecord(2, undefined, 7), { exitCode: 2, endedAt: 7 });
+  assert.deepEqual(exitRecord(null, undefined, 7), { exitCode: null, endedAt: 7 });
+  // The number-to-name table prefers the canonical name over an alias.
+  assert.deepEqual(exitRecord(0, 6, 7), { exitCode: null, signal: "SIGABRT", endedAt: 7 });
+});
 
 /**
  * The two rules in `records.ts` that fail silently, and the fs primitives
@@ -155,37 +172,26 @@ test("sizeOf reports zero for a path that does not exist", () => {
   assert.equal(sizeOf(join(dir, "absent.log")), 0);
 });
 
-/** A FIFO needs a program to make it; mkfifo(1) is the dependency the pty binding already has. */
-function makeFifo(dir: string): string {
-  const path = join(dir, "stdin.fifo");
-  execFileSync("mkfifo", ["-m", "600", path]);
-  return path;
-}
-
-test("writeFifo reports false when nothing is reading its stdin", { timeout: 15_000 }, async () => {
-  const fifo = makeFifo(tempCwd("pas-records-"));
-  // The open is non-blocking, so an absent reader is an answer rather than a
-  // hang: a blocking open here would wedge the process that reports it.
-  assert.equal(await writeFifo(fifo, "nobody is listening"), false);
+test("writePtyInput reports false when no supervisor is listening", { timeout: 15_000 }, async () => {
+  const endpoint = join(tempCwd("pas-records-"), "stdin.sock");
+  assert.equal(await writePtyInput(endpoint, "nobody is listening"), false);
 });
 
-test("writeFifo delivers the bytes to a reader", { timeout: 15_000 }, async () => {
-  const fifo = makeFifo(tempCwd("pas-records-"));
-  const reader = spawn("cat", [fifo], { stdio: ["ignore", "pipe", "ignore"] });
-  const output = reader.stdout;
-  assert.ok(output, "the reader must expose its stdout");
+test("writePtyInput delivers bytes and waits for the supervisor acknowledgement", { timeout: 15_000 }, async () => {
+  const endpoint = join(tempCwd("pas-records-"), "stdin.sock");
   let received = "";
-  output.setEncoding("utf8");
-  output.on("data", (chunk: string) => {
-    received += chunk;
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    socket.setEncoding("utf8");
+    socket.on("data", (data) => { received += data; });
+    socket.on("end", () => socket.end(Buffer.from([1])));
   });
+  server.listen(endpoint);
+  await once(server, "listening");
   try {
-    // The reader's open and this one race: until `cat` has the FIFO open,
-    // writeFifo reports the same false it reports for an absent reader.
-    const wrote = await waitFor(() => writeFifo(fifo, "hello-fifo"), 5000);
-    assert.equal(wrote, true, "writeFifo must succeed once a reader has the FIFO open");
-    assert.equal(await waitFor(() => received === "hello-fifo", 5000), true, "the reader received " + JSON.stringify(received));
+    assert.equal(await writePtyInput(endpoint, "hello-socket"), true);
+    assert.equal(received, "hello-socket");
   } finally {
-    reader.kill();
+    server.close();
+    await once(server, "close");
   }
 });

@@ -9,6 +9,7 @@ tracks:
   - src/core/platform.ts
   - src/core/linux.ts
   - src/core/darwin.ts
+  - src/core/win32.ts
 ---
 
 # 05. Pi Durable 给了什么启发，以及如何翻译
@@ -98,25 +99,27 @@ Pi Durable 的持久性是**记录**的持久性。它的执行抽象是环境�
 
 这个测试存在，是因为进程组可逃逸。`setsid(2)` 创建新会话与新进程组。之后再向 `-pgid` 发信号什么也触不到。那曾是本项目取消阶梯里的真实漏洞。一个通过 `nohup ... &` 启动服务器的执行，会报告干净的取消。服务器会继续运行。
 
-采用的做法：进程组**与**标签，而不是二选一。进程组是廉价的优雅路径。它是在 `environ` 不可读时唯一可用的路径。标签是遏制保证。取消与超时在每个作用域都会触发围栏。所有者退出只对 `session` 触发围栏，因为 `workspace` 句柄没有所有者监视。这个机制让 `session` 无泄漏，又让 `workspace` 可被认领。
+Linux 与 macOS 采用进程组**与**标签，而不是二选一。进程组是廉价的优雅路径。它是在 `environ` 不可读时唯一可用的路径。标签是最强的收容通道。取消与超时在每个作用域都会触发围栏。所有者退出只对 `session` 触发围栏，因为 `workspace` 句柄没有所有者监视。在下文的检测下限内，这个机制收容 `session` 工作，并让 `workspace` 可被认领。
 
-这三个视图是同一份契约背后的平台实现。`src/core/linux.ts` 读取 `/proc/*/environ`、`/proc/<pid>/stat` 与 procfs 进程表。`src/core/darwin.ts` 通过 `ps -E` 读取环境标签，并从一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照取得 ppid 树与进程组。`identity.ts` 与 `containment.ts` 按 `src/core/platform.ts` 选择实现；围栏算法本身共享在 `containment-core.ts`。
+Linux 与 macOS 在同一份契约背后提供三个视图。`src/core/linux.ts` 读取 `/proc/*/environ`、`/proc/<pid>/stat` 与 procfs 进程表。`src/core/darwin.ts` 通过 `ps -E` 读取环境标签，并从一次 `ps -axo pid=,ppid=,pgid=,lstart=` 快照取得 ppid 树与进程组。`identity.ts` 与 `containment.ts` 按 `src/core/platform.ts` 选择实现；围栏算法本身共享在 `containment-core.ts`。
+
+Windows 阶段 1 读取缓存 250 ms 的 CIM 进程快照，只保留 ppid 后代视图。它没有环境标签或进程组视图。`taskkill /PID <pid> /T /F` 杀死每棵可观察根进程树，`verifiedGone` 只报告后续快照能够验证的进程。脱离的后代可能存活。Job Objects 留到阶段 2。
 
 ---
 
 ## 6. 诚实的局限
 
 - **取消不是回滚。** 中途停止 `pnpm publish`、迁移或 `git push` 不会撤销已经运行的部分。进程被遏制。效果不是事务性的。
-- **遏制有检测下限。** 进程可以清掉标签并在下次扫描前离开进程树。这样的进程不会被找到。扫描间隔就是边界，文档把它写出来而不是藏起来。
+- **收容有检测下限。** POSIX 上，进程可以清掉标签，并在下次扫描前离开进程树及其所属进程组。这样的进程不会被找到。Windows 上，任何脱离可观察父子树的后代都在阶段 1 的保证之外。扫描间隔与平台能力就是边界，文档把它们写出来而不是藏起来。
 - **击杀列表不是死亡证明。** 它记录的是运行时标记与跟踪的东西。身份重读可能跳过一个已退出并被复用的 pid。这个方向偏安全。
 - **`lost` 是真实结果。** `workspace` 句柄可能没有退出记录。当存活无法证明时，答案就是 `lost`，绝不是 `completed`。
 - **`unknown` 是真实结果。** `shell_start` 或 `shell_send` 在意图记录之后被中断，效果仍然未知。诚实的答案是 `unknown`，绝不是静默重复。
 - **终端视口不是日志。** 终端显示的内容包含覆盖与光标寻址。它不是字节流的证据。
-- **上限是同一策略覆盖两种绑定。** `pipe` 执行在 `PI_ASYNC_SHELL_MAX_LOG_BYTES` 停止记录并继续排空管道。`pty` 录制在同一个上限停止增长，因为有界写者位于 `script(1)` 与文件之间并持续读取。两种情况都不会杀死进程；`util-linux` 自带、会杀死进程的 `--output-limit` 已被否决（ADR 0007）。
+- **上限是同一策略覆盖两种绑定。** `pipe` 执行在 `PI_ASYNC_SHELL_MAX_LOG_BYTES` 停止记录并继续排空管道。`pty` 录制在同一个上限停止增长，因为监督器持续消费 `node-pty` 输出，而有界写者丢弃超出部分。两种情况都不会杀死进程。旧的 `util-linux` `--output-limit` 会杀死进程，因此已被否决（ADR 0007）。
 - **等待受宿主限制。** `shell_await` 不能超过 50000 ms。工具调用无法挂起。更长的等待靠结束轮次，而不是增大 `waitMs`。驻留会话挂起直到完成；单次宿主在 `agent_before_settle` 等待仍存活、未就绪且同时启用通知与触发的 `session` 执行，然后投递记录并继续运行。已就绪与不唤醒 Agent 的工作仍由最终关闭回收；必须活过该退出的工作属于 `workspace`。
-- **平台支持按能力选择。** Linux 使用 procfs；macOS 使用 `sysctl` 与 `ps`。两者都提供 `(boot_id, pid, start)` 身份、进程组信号，以及标签／ppid／进程组围栏。Windows 不受支持，会以显式错误失败，而不是返回空进程树。
+- **平台支持按能力选择。** Linux 使用 procfs，macOS 使用 `sysctl` 与 `ps`，Windows 使用 CIM `CreationDate` 与从 uptime 推导的 boot id。三者都提供 `(boot_id, pid, start)` 身份。Linux 与 macOS 提供进程组信号和标签／ppid／进程组围栏；Windows 阶段 1 只提供 ppid 闭包与 `taskkill`，并在每个取消结果中写明较弱的保证。
 - **macOS 启动时间只有一秒精度。** `lstart` 没有亚秒字段。因此同一秒内复用的 pid 可能看起来仍是同一个进程，而 Linux 时钟滴答能把两者分开。boot id 仍然能区分重启。
-- **`pty` 在本版本仅限 Linux。** 包装器依赖 util-linux 的 `script(1)` 参数。macOS 的 `pty` 等待 `node-pty` RFC；`pipe` 是受支持的 macOS 绑定。
+- **`pty` 依赖可选原生后端。** 三个平台都使用 `node-pty`。后端缺失或不兼容时，`shell_start` 只对 `pty` 报告能力错误，`pipe` 仍可使用。ConPTY 会改写终端控制序列，所以 Windows 的 `ptyView` 保真度需要 Windows 录制与验收测试。本文没有记录真实 Windows 运行已通过的结果。
 
 ---
 

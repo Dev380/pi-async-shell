@@ -20,7 +20,7 @@ if (!cwd || !command) throw new Error("usage: pty-producer.ts <cwd> <command> [w
 const registry = new ShellRegistry({
   cwd,
   sessionId: "producer",
-  env: { ...process.env, PI_ASYNC_SHELL: "/bin/sh" },
+  env: { ...process.env, PI_ASYNC_SHELL: process.platform === "win32" ? undefined : "/bin/sh" },
 });
 const lock = acquireWorkspaceLock(registry.paths, "producer");
 registry.setWorkspaceOwner(lock.owned, lock.holder?.pid);

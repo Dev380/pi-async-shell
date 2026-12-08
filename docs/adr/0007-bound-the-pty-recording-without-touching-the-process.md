@@ -81,3 +81,11 @@ leaves behind.
 ## Evidence
 
 `tests/pty.test.ts` — "a pty recording stops at the log cap without killing the command"; `tests/pty-durability.test.ts` — "an unpromoted session pty stops when its owner is killed"; `tests/registry.test.ts` — "the session pipe log cap drains instead of killing or blocking the child".
+
+## Implementation note after RFC 0004
+
+The decision above is unchanged and still governs the code. Three of its sentences describe the backend that RFC 0004 replaced:
+
+- The writer is no longer a separate process between `script(1)` and the file. `src/core/recording-writer.mjs` is now a module the PTY supervisor imports, and `openRecording(dir, cap)` appends every `onData` chunk under the same cap. The head-only rule, the `log-cap.json` record and the rule that a full log never decides the execution's status all carry over unchanged.
+- The exit status no longer comes from `$d/script.rc`. It comes from the `node-pty` exit event, and `records.ts` normalizes it into one exit record so the live status path and the adoption path agree.
+- `ptyView` reads `combined.log` directly; the symlink to it was removed.

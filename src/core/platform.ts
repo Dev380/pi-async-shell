@@ -6,8 +6,11 @@
  *
  * The runtime used to ask "is this Linux?". It now asks for the capability it
  * needs: procfs for the Linux identity implementation, POSIX signals for the
- * containment ladder, and a supported `script(1)` for the current PTY wrapper.
+ * containment ladder, and node-pty for terminal support.
  * A platform can therefore gain one capability without being treated as Linux.
+ *
+ * Windows has no POSIX signals and no Job Objects in phase 1, so `signals` is
+ * false there and containment is the observation-limited one in `win32.ts`.
  */
 export interface PlatformCapabilities {
   platform: NodeJS.Platform;
@@ -15,7 +18,7 @@ export interface PlatformCapabilities {
   procfs: boolean;
   /** POSIX signals, process groups and detached sessions are available. */
   signals: boolean;
-  /** The current `script(1)` PTY wrapper can run. */
+  /** A PTY backend is available. */
   pty: boolean;
   /** Process identity and containment are implemented. */
   identity: boolean;
@@ -26,15 +29,14 @@ export interface PlatformCapabilities {
 export function capabilitiesFor(platform: NodeJS.Platform): PlatformCapabilities {
   const linux = platform === "linux";
   const darwin = platform === "darwin";
+  const win32 = platform === "win32";
   return {
     platform,
     procfs: linux,
     signals: linux || darwin,
-    // util-linux script(1) flags; macOS ships a BSD script with a different
-    // interface. The node-pty RFC owns the replacement.
-    pty: linux,
-    identity: linux || darwin,
-    supported: linux || darwin,
+    pty: linux || darwin || win32,
+    identity: linux || darwin || win32,
+    supported: linux || darwin || win32,
   };
 }
 
@@ -59,6 +61,6 @@ export function assertSupported(candidate: NodeJS.Platform = process.platform): 
   ].filter((value): value is string => Boolean(value));
   throw new Error(
     `pi-async-shell does not support ${candidate}: missing ${missing.join(" and ")}. ` +
-      "Supported platforms: linux, darwin.",
+      "Supported platforms: linux, darwin, win32.",
   );
 }

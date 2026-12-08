@@ -46,6 +46,32 @@ function writeRunningWorkspaceRecord(
   );
 }
 
+test("a signal in the exit record outranks its exit code on adoption", async () => {
+  // A supervisor seals what it saw. Reading only the exit code classified a
+  // signal death as "lost", and when node-pty wrote exitCode 0 beside the
+  // signal, as "completed" — neither agreed with the live path about the same
+  // execution.
+  const cwd = tempCwd("pas-ws-signal-");
+  const registry = makeRegistry(cwd, { sessionId: "adopter" });
+  registry.setWorkspaceOwner(true);
+  const id = "sh_51a1a11e";
+  try {
+    writeRunningWorkspaceRecord(registry, id);
+    writeFileSync(
+      join(registry.paths.workspaceDir, id, "exit.json"),
+      JSON.stringify({ exitCode: 0, signal: "SIGTERM", endedAt: Date.now() }),
+    );
+    const adopted = await registry.adoptWorkspace();
+    assert.deepEqual(adopted.finalized, [id]);
+    const handle = registry.status({ id }).handles[0];
+    assert.equal(handle?.status, "failed", "a signal death is not a completion");
+    assert.equal(handle?.signal, "SIGTERM");
+    assert.equal(handle?.exitCode, null, "a signal death has no exit code to report");
+  } finally {
+    await registry.shutdown("quit");
+  }
+});
+
 test("a workspace execution survives its parent and is re-adopted", async () => {
   const cwd = tempCwd("pas-ws-");
   const produced = spawnSync(process.execPath, [producerPath, cwd, producerCommand, "exit", "pipe"], { encoding: "utf8", timeout: 30000 });

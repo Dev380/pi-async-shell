@@ -1,12 +1,12 @@
 # Contributing to pi-async-shell
 
-pi-async-shell is a Linux and macOS Pi extension that supervises shell executions. It is deliberately narrow: seven tools that start, wait on, read, promote, write to, cancel and inspect shell handles. It does not spawn agents, run multi-model workflows, or attach a human terminal. A change that widens that scope needs an issue first.
+pi-async-shell is a Linux, macOS, and Windows Pi extension that supervises shell executions. It is deliberately narrow: seven tools that start, wait on, read, promote, write to, cancel and inspect shell handles. It does not spawn agents, run multi-model workflows, or attach a human terminal. A change that widens that scope needs an issue first.
 
 Issues, pull requests and reviews are welcome in English or Chinese.
 
 ## Requirements
 
-- Linux or macOS. The runtime reads procfs on Linux and `sysctl`/`ps` on macOS. The `pty` binding uses `script(1)`, `mkfifo(1)` and `stty(1)`, and is Linux-only in this release.
+- Linux, macOS, or Windows. The runtime reads procfs on Linux, `sysctl`/`ps` on macOS, and a cached CIM process table on Windows. The `pty` binding uses optional `node-pty` on all three platforms. Git Bash is the phase 1 command dialect on Windows; PowerShell and `cmd.exe` are limited fallbacks.
 - Node.js 22.19.0 or later. `.node-version` and `.nvmrc` pin that floor, and CI runs it alongside the current release. The test suite runs `.ts` files directly through Node's built-in type stripping.
 - pnpm 12.21.0, the version pinned by `packageManager` in `package.json`. pnpm installs that version for you when the one on `PATH` is older.
 
@@ -27,7 +27,7 @@ The host packages are also declared in `peerDependencies` with a `*` range, whic
 
 `scripts/link-host.mjs` is not part of the setup. It is only needed for the benchmark, where it mirrors Pi's flat module store into `./node_modules` so a third-party extension can be loaded outside Pi. It never replaces a package pnpm manages.
 
-`pnpm-workspace.yaml` holds the pnpm settings. `engineStrict` turns `engines.node` into a hard install requirement, so an older Node fails at install rather than inside the supervisor. `verifyDepsBeforeRun` is off because the benchmark's symlinks would otherwise look like a stale install and get pruned. `allowBuilds` denies the two transitive install scripts in the tree, which is what keeps `pnpm install` non-interactive under pnpm's default `strictDepBuilds`.
+`pnpm-workspace.yaml` holds the pnpm settings. `engineStrict` turns `engines.node` into a hard install requirement, so an older Node fails at install rather than inside the supervisor. `verifyDepsBeforeRun` is off because the benchmark's symlinks would otherwise look like a stale install and get pruned. `allowBuilds` permits the pinned `node-pty` install script to use its bundled prebuild or build locally, and denies unrelated transitive install scripts. This keeps `pnpm install` non-interactive under pnpm's default `strictDepBuilds` without permitting install-time binary downloads.
 
 ## Commands
 
@@ -52,7 +52,7 @@ The host packages are also declared in `peerDependencies` with a `*` range, whic
 | `pnpm run docs:links` | lychee over the documentation set, offline. Needs `lychee` on `PATH`. |
 | `pnpm run docs` | All three documentation gates. |
 
-The suite starts real processes and a real Pi SDK session driven by a faux provider. It needs a Linux or macOS machine with a writable `/tmp`; it needs no network access. PTY tests skip on macOS until the `node-pty` backend in `docs/rfcs/0002-node-pty-pty-backend.md` lands.
+The suite starts real processes and a real Pi SDK session driven by a faux provider. It needs a supported machine with a writable temporary directory; it needs no network access. PTY tests need a working optional `node-pty` backend. Windows parser and path fixtures run on other platforms, while `tests/windows-smoke.test.ts` runs its owner-exit, adoption, cancellation, and ConPTY cases only on Windows. A POSIX test run is not real-Windows verification.
 
 ## What a change needs
 
@@ -63,16 +63,16 @@ Load the maintainer workflow with `/skill:async-shell-maintainer`; automatic ski
 - **A changelog entry** under `[Unreleased]` in `CHANGELOG.md`, using the Keep a Changelog sections: Added, Changed, Removed, Fixed, Security.
 - **Both READMEs** when a user-visible behaviour changes: `README.md` and `README.zh-CN.md`. They are maintained in parallel; a change to one is a change to the other.
 - **Runtime documentation** in `docs/implementation-notes.md` when the mechanics change, an edit to the `docs/design/` series when the design changes, and an ADR in `docs/adr/` when a decision has a trade-off worth recording. The next section says which file takes what.
-- **No new runtime dependencies.** The package ships with none and imports only the host packages Pi supplies. A new dependency needs a strong argument in the pull request.
+- **Runtime dependencies stay limited to the scoped PTY exception.** The package declares one pinned optional native dependency, `node-pty`, loaded only for `binding: "pty"`; `pipe` keeps working without it. Pi supplies the host packages through peer dependencies. Any additional runtime dependency needs a strong argument in the pull request. Release review covers prebuild trust, Node ABI compatibility, lockfile changes, `allowBuilds`, and the rule that installation does not download a binary.
 - **The tool surface stays at seven.** A new tool needs an issue that explains what the existing seven cannot express.
 
 ## Code conventions
 
 - TypeScript ES modules with `module: NodeNext`. Relative imports keep the `.ts` extension: `rewriteRelativeImportExtensions` handles the emit side and Node's type stripping handles the runtime side.
 - `strict` is on and the type checker must pass. `noEmit` is set, so `tsc` is a checker here, not a build step.
-- `checkJs` is on, so the two `.mjs` files under `src/` and `scripts/` are type-checked along with the `.ts` sources. Annotate them with JSDoc rather than loosening the config.
+- `checkJs` is on, so the `.mjs` files under `src/` and `scripts/` are type-checked along with the `.ts` sources. Annotate them with JSDoc rather than loosening the config.
 - No code linter or formatter is configured; that is a deliberate choice, not an omission. The one lint in this repository is prose-only and covers `docs/`; the next section says why. Match the surrounding style: two spaces, double quotes, semicolons, trailing commas in multiline literals. `.editorconfig` and `.gitattributes` keep indentation and line endings consistent across editors.
-- Comments explain why a decision was made. The runtime has several deliberate oddities — the fd 3 release protocol, `trap - INT QUIT` before `exec`, the wrapper-side `exit.json` — and each one has a reason that outlives the code.
+- Comments explain why a decision was made. The runtime has several deliberate choices — the supervisor stdin release protocol, dialect-specific shell arguments, and supervisor-side `exit.json` records — and each one has a reason that outlives the code.
 - Runtime state belongs under `.pi/async-shell/`. Never write it into the repository root.
 
 ## Documentation
@@ -126,7 +126,7 @@ pnpm bench
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): a `type(scope): subject` header, where the type is one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` or `revert`, the scope is optional and lowercase, and the subject is imperative, lowercase and has no trailing period. `fix(shell_read): clamp the log cap to the header line` shows the shape.
 - A breaking change carries `!` before the colon and a `BREAKING CHANGE:` footer. Release commits read `chore(release): 0.2.0`.
 - Describe what changed, why, and what you ran. Paste the failing output when the change fixes a bug.
-- CI runs `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test` and `pnpm pack --dry-run` on Linux and macOS, on Node.js 22.19.0 and on the current release, plus `pnpm test:feedback:mutation` and the documentation gates. pnpm is the only package manager in the pipeline: the publish job calls `pnpm publish`, and its registry probe is an HTTP request, not a second package manager. A pull request that leaves CI red will not be merged.
+- CI runs `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test` and `pnpm pack --dry-run` on Linux and macOS, on Node.js 22.19.0 and on the current release, plus `pnpm test:feedback:mutation` and the documentation gates. The Windows job typechecks and runs the platform, shell-policy, path, owner-exit, adoption, cancellation, and ConPTY smoke tests on Node.js 22.19.0; it is not the full POSIX suite. pnpm is the only package manager in the pipeline: the publish job calls `pnpm publish`, and its registry probe is an HTTP request, not a second package manager. A pull request that leaves CI red will not be merged.
 
 ## Licensing of contributions
 

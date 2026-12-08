@@ -1094,7 +1094,7 @@ export default function piAsyncShell(pi: ExtensionAPI): void {
     name: "shell_send",
     label: "Send to async shell",
     description:
-      "Write stdin text or key chords to a pty execution. Pipe executions reject stdin because they have no terminal. A later Pi process can write through the execution's stdin FIFO.",
+      "Write stdin text or key chords to a pty execution. Pipe executions reject stdin because they have no terminal. A later Pi process can write through the execution's PTY input socket.",
     parameters: Type.Object({
       id: Type.String({ description: "Handle id of a pty execution." }),
       text: Type.Optional(Type.String({ description: "Literal input, written as given." })),

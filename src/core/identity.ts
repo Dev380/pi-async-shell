@@ -11,6 +11,7 @@
 import { platform } from "./platform.ts";
 import * as darwin from "./darwin.ts";
 import * as linux from "./linux.ts";
+import * as win32 from "./win32.ts";
 import type {
   ProcEntry,
   ProcIdentity,
@@ -18,7 +19,11 @@ import type {
   ProcessGroupRef,
 } from "./types.ts";
 
-const impl = platform === "darwin" ? darwin : linux;
+const impl = platform === "linux" ? linux : platform === "darwin" ? darwin : platform === "win32" ? win32 : unsupportedPlatform(platform);
+
+function unsupportedPlatform(name: NodeJS.Platform): never {
+  throw new Error(`No process identity implementation for ${name}`);
+}
 
 export const bootId = impl.bootId;
 /** The historical name; on macOS it is the same ps-backed snapshot. */

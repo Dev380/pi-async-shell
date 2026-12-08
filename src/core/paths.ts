@@ -15,7 +15,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
+import { recordingLogPaths } from "./log-manager.ts";
 import { isTerminal, type ShellMeta } from "./types.ts";
 
 export interface RegistryPaths {
@@ -49,7 +50,7 @@ export function registryPaths(cwd: string, sessionId: string, pid: number): Regi
  * Create a runtime directory that no other local user can enter.
  *
  * The threat model already counts another local user reading a pty recording or
- * writing to a stdin FIFO as in scope, and `umask` decides neither. `mode` only
+ * writing to PTY input as in scope, and `umask` decides neither. `mode` only
  * applies to a directory this call creates, so an existing one is chmodded: a
  * checkout that already has a world-readable `.pi/async-shell` is exactly the
  * case worth repairing.
@@ -89,13 +90,7 @@ export function logPathsFor(dir: string, binding: string): {
   combined: string;
   ptyView?: string;
 } {
-  return {
-    dir,
-    stdout: join(dir, "stdout.log"),
-    stderr: join(dir, "stderr.log"),
-    combined: join(dir, "combined.log"),
-    ptyView: binding === "pipe" ? undefined : join(dir, "ptyView.log"),
-  };
+  return recordingLogPaths(dir, binding);
 }
 
 export const DEFAULT_GC_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -167,11 +162,19 @@ function storedRecords(paths: RegistryPaths): StoredRecord[] {
   return records;
 }
 
+export function resolvePromotedTarget(base: string, target: string, platform = process.platform): string {
+  if (platform !== "win32") return resolve(base, target);
+  // Junctions can return extended-length drive paths or UNC paths.
+  if (/^\\\\\?\\UNC\\/i.test(target)) target = "\\\\" + target.slice(8);
+  else if (target.startsWith("\\\\?\\")) target = target.slice(4);
+  return win32.resolve(base, target);
+}
+
 function removePromotedLink(paths: RegistryPaths, id: string, removedDir: string): void {
   const link = join(paths.workspaceDir, id);
   try {
     if (!lstatSync(link).isSymbolicLink()) return;
-    const target = resolve(paths.workspaceDir, readlinkSync(link));
+    const target = resolvePromotedTarget(paths.workspaceDir, readlinkSync(link));
     if (target === removedDir || !existsSync(link)) unlinkSync(link);
   } catch {
     /* a later pass can retry a stale link */

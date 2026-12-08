@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ShellRegistry, type RegistryOptions } from "../src/core/registry.ts";
+import { resolveShell } from "../src/core/shell-policy.ts";
 import type { FeedbackUiPort } from "../src/feedback/controller.ts";
 
 const temporaryDirectories = new Set<string>();
@@ -24,7 +25,7 @@ export function makeRegistry(cwd: string, options: Partial<RegistryOptions> = {}
   return new ShellRegistry({
     cwd,
     sessionId: options.sessionId ?? "test-session",
-    env: { ...process.env, PI_ASYNC_SHELL: "/bin/sh", ...(options.env ?? {}) },
+    env: { ...process.env, PI_ASYNC_SHELL: process.platform === "win32" ? resolveShell().shell : "/bin/sh", ...(options.env ?? {}) },
     ...options,
   });
 }

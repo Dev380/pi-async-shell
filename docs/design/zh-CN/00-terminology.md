@@ -140,9 +140,9 @@ tracks:
 
 ### pty（伪终端绑定）
 
-**定义。** 绑定。子进程获得一个 PTY 从端作为控制终端。PTY master 活在脱离的 `script(1)` 进程里，而不是 Pi 里。
+**定义。** 绑定。子进程获得一个 PTY 从端作为控制终端。PTY master 活在脱离的、运行 `node-pty` 的监督器进程里，而不是 Pi 里。
 
-**不是** 多路复用器。`script(1)` 提供 PTY，不需要外部 broker，也没有附着协议。
+**不是** 多路复用器。`node-pty` 在进程内打开 PTY，由脱离的监督器持有。没有外部 broker，也没有附着协议。
 
 **用于** `01-overview.md` §4、R2。`04-runtime-architecture.md` §2.2。
 
@@ -158,23 +158,23 @@ tracks:
 
 **定义。** 必须由某个进程持续读取、子进程才能前进的那一端。它的位置决定持久性。
 
-**不是** socket，也不是名字。master 是文件描述符，文件描述符随持有它的进程死亡。这就是 `pty` 绑定把 master 放进脱离的 `script(1)` 进程、而不是 Pi 的原因（R2）。
+**不是** socket，也不是名字。master 是文件描述符，文件描述符随持有它的进程死亡。这就是 `pty` 绑定把 master 放进脱离的 `node-pty` 监督器、而不是 Pi 的原因（R2）。
 
 **用于** `01-overview.md` R2。`04-runtime-architecture.md` §2.2。
 
 ### detached holder（脱离持有者）
 
-**定义。** 自成会话、不继承 Pi 的任何文件描述符、为一次 `pty` 执行持有 PTY master 的进程。由脱离包装器启动的 `script(1)` 就是这样一个进程。
+**定义。** 自成会话、不继承 Pi 的任何文件描述符、为一次 `pty` 执行持有 PTY master 的进程。脱离启动、运行 `node-pty` 的监督器就是这样一个进程。
 
 **不是** broker。它只服务一次执行，不提供客户端协议，所以没有东西能附着到它上面（R3）。
 
 **用于** `01-overview.md` §2 与 R2。`04-runtime-architecture.md` §2.2。
 
-### stdin FIFO（标准输入 FIFO）
+### stdin socket（标准输入端）
 
-**定义。** `pty` 执行读取 stdin 的命名管道。包装器以读写方式保持它打开。没有写者附着时，子进程也看不到 EOF。任何进程——包括后来的 Pi——都能以写方式打开它。
+**定义。** `pty` 执行读取输入的 IPC 端点：POSIX 上是 Unix domain socket，Windows 上是命名管道，都由 PTY 监督器持有。它的地址记录在 `pid.json` 里，所以后来的 Pi 连接到监督器实际监听的那个名字，而不是重新推导一个。
 
-**不是** 控制通道。它承载终端会收到的字节。`shell_send` 是唯一的写者。没有读者时写入失败而不是阻塞。
+**不是** 控制通道。它承载终端会收到的字节。`shell_send` 是唯一的写者，每次写入都由监督器确认，所以“没有人在听”报告为 `wrote: false` 而不是挂起。
 
 **用于** `01-overview.md` R2。`04-runtime-architecture.md` §2.2 与 §5。
 
@@ -194,9 +194,17 @@ tracks:
 
 **用于** `04-runtime-architecture.md` §2.1 与 §4。
 
+### PTY supervisor（PTY 监督器）
+
+**定义。** 脱离的 Node 进程 `src/core/pty-supervisor.mjs`，它持有 `pty` 执行。它通过 `node-pty` 打开 PTY，把每个数据块交给 `combined.log` 的有界写者，提供 stdin 端点，并从 PTY 退出事件封存 `exit.json`。
+
+**不是** 第二套监督器设计。它与管道监督器共用所有者监视、身份记录、退出记录与终止阶梯。它单独存在，只因为只有打开 PTY 的那个进程才能持有它的 master。
+
+**用于** `04-runtime-architecture.md` §2.2。
+
 ### owner watch（所有者监视）
 
-**定义。** `session` 执行的监督器或 PTY 包装器读取的 fd 3 管道。EOF 意味着拥有它的 Pi 进程死亡，执行必须被拆除。单独一行 `release` 意味着所有权已移到工作区，执行应继续运行。
+**定义。** `session` 执行的监督器读取的 stdin 管道。EOF 意味着拥有它的 Pi 进程死亡，执行必须被拆除。单独一行 `release` 意味着所有权已移到工作区，执行应继续运行。
 
 **不是** 数据通道。它只承载一个控制决定。它存在是因为仅凭一个关闭的文件描述符，“所有者死了”与“所有者提升了我”无法区分。
 
@@ -402,13 +410,13 @@ tracks:
 
 **定义。** `PI_ASYNC_SHELL_MAX_LOG_BYTES`，默认 100 MiB。管道监督器到达上限后，停止追加、继续排空管道，并写出 `log-cap.json`。
 
-**不是** 进程策略。到达上限从不结束执行。这是与 `pi-background-tasks` 最大的行为差异，后者的 20 MiB 上限会杀死任务。上限覆盖两个作用域下的每一次 `pipe` 执行，因为每次管道执行都通过监督器绑定到文件。它不覆盖 `pty` 录制：`script(1)` 直接写那个文件，所以它会一直增长，直到运维手段或文件系统叫停。
+**不是** 进程策略。到达上限从不结束执行。这是与 `pi-background-tasks` 最大的行为差异，后者的 20 MiB 上限会杀死任务。上限覆盖两个作用域下的每一次 `pipe` 执行，因为每次管道执行都通过监督器绑定到文件。它也覆盖 `pty` 录制：PTY 监督器通过同一个有界写者追加，所以录制停在上限处，而终端继续运行。
 
 **用于** C5。`04-runtime-architecture.md` §4。
 
 ### durable output（持久输出）
 
-**定义。** 执行目录下的磁盘日志 `stdout.log`、`stderr.log`、`combined.log` 与 `ptyView.log`。
+**定义。** 执行目录下的磁盘日志：`pipe` 执行有 `stdout.log` 与 `stderr.log`，两种绑定都有 `combined.log`。`pty` 执行只录一份流，所以 `stdout` 与 `ptyView` 指向 `combined.log`，而不是第二个文件。
 
 **不是** 模型上下文。通过 `shell_read` 进入上下文的是有界、按需的切片。完整日志留在磁盘上。
 

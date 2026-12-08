@@ -66,7 +66,7 @@ The internal wait observes exit or readiness without consuming completion. The c
 
 ### Log and workspace mechanics
 
-pipe-supervisor.mjs drains pipe output and writes bounded files. recording-writer.mjs bounds PTY recordings between script(1) and the file. Both mechanisms retain the output prefix after the cap. Registry GC deletes expired terminal history.
+pipe-supervisor.mjs drains pipe output and writes bounded files. pty-supervisor.mjs owns the PTY through node-pty and appends every chunk through recording-writer.mjs. Both retain the output prefix after the cap. Registry GC deletes expired terminal history.
 
 ### Platform mechanics
 
