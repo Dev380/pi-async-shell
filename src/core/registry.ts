@@ -434,9 +434,13 @@ export class ShellRegistry {
         status?: TerminalShellStatus;
       }>(join(exec.handle.log.dir, "exit.json"));
       if (exit) {
-        this.finalizeLater(exec, exit.status ?? executionStatusForExit(exec.lifecycle, exit.exitCode ?? code ?? null, exit.signal ?? signal), {
-          exitCode: exit.exitCode ?? code,
-          signal: exit.signal ?? signal,
+        // A sealed record is the answer, including its null `exitCode`: a death
+        // by signal has no exit code, and the supervisor's own status (it stops
+        // itself once the record is written) is not the command's.
+        const exitCode = exit.exitCode ?? null;
+        this.finalizeLater(exec, exit.status ?? executionStatusForExit(exec.lifecycle, exitCode, exit.signal ?? null), {
+          exitCode,
+          signal: exit.signal ?? null,
         });
         return;
       }
