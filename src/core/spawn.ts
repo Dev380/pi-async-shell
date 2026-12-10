@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Writable } from "node:stream";
@@ -43,9 +43,6 @@ export const PTY_WRAPPER = [
   "#!/bin/sh",
   "# $1 = exec dir, $2 = 1 when the owner must not be outlived, $3 = log cap",
   "d=$1; watch=$2; cap=$3",
-  "# The shell cannot read a portable start time. The Node helper writes",
-  "# pid.json from the shared platform identity module before the command runs.",
-  '"$PI_ASYNC_SHELL_NODE" --no-warnings "$PI_ASYNC_SHELL_PID_WRITER" "$d" "$$" || exit 1',
   'fifo="$d/stdin.fifo"',
   'rm -f "$fifo" "$d/script.rc"',
   'mkfifo -m 600 "$fifo" || exit 1',
@@ -200,8 +197,6 @@ function childEnv(ctx: SpawnContext): NodeJS.ProcessEnv {
     // The wrapper runs the recording writer by absolute path: a `node` from
     // PATH could be a different runtime than the one loading this extension.
     PI_ASYNC_SHELL_NODE: process.execPath,
-    // The pty wrapper asks Node for its own identity instead of parsing /proc.
-    PI_ASYNC_SHELL_PID_WRITER: fileURLToPath(new URL("./pid-json.mjs", import.meta.url)),
   };
 }
 
@@ -212,12 +207,29 @@ export interface SpawnedPipe {
 }
 
 /**
+ * The supervisor's own stderr, kept for the case that has no other witness.
+ *
+ * A supervisor that dies before it opens the logs leaves an execution with no
+ * bytes and no exit record, which the registry can only report as a start that
+ * never took. Its stack trace is the one thing that explains why, so it is
+ * appended here instead of being discarded.
+ */
+function supervisorStderr(dir: string): number {
+  try {
+    return openSync(join(dir, "supervisor.log"), "a", 0o600);
+  } catch {
+    return -1;
+  }
+}
+
+/**
  * Every pipe execution has the same detached supervisor and file-bound logs.
  * Session scope adds only an fd 3 owner watch, so promotion needs no respawn.
  */
 export function spawnPipe(ctx: SpawnContext, durable: boolean): SpawnedPipe {
   assertSupported();
   const supervisor = fileURLToPath(new URL("./pipe-supervisor.mjs", import.meta.url));
+  const stderr = supervisorStderr(ctx.dir);
   const child = spawn(
     process.execPath,
     [supervisor, ctx.dir, ctx.shell, ctx.command, String(ctx.maxLogBytes ?? 10 * 1024 * 1024), durable ? "0" : "1"],
@@ -225,11 +237,12 @@ export function spawnPipe(ctx: SpawnContext, durable: boolean): SpawnedPipe {
       cwd: ctx.cwd,
       env: childEnv(ctx),
       detached: true,
-      stdio: durable ? ["ignore", "ignore", "ignore"] : ["ignore", "ignore", "ignore", "pipe"],
+      stdio: durable ? ["ignore", "ignore", stderr] : ["ignore", "ignore", stderr, "pipe"],
       windowsHide: true,
     },
   );
   child.unref();
+  if (stderr !== -1) closeSync(stderr);
   const owner = durable ? undefined : (child.stdio[3] as Writable | null) ?? undefined;
   owner?.on("error", () => undefined);
   return { child, durable, owner };

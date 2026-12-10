@@ -291,7 +291,7 @@ export interface ShellStatusResult {
 /** The durable metadata record written to `meta.json`. */
 export interface ShellMeta extends ShellHandle {
   version: 1;
-  identity?: ProcessIdentity;
+  identity?: ProcIdentity;
   durable: boolean;
   request?: string;
   adoptAttempts: number;

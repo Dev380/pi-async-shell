@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { processIdentity } from "../src/core/identity.ts";
 import {
   capabilitiesFor,
   platform,
@@ -92,28 +86,6 @@ test("darwin process table parses one ps snapshot", () => {
   assert.equal(rows[1]?.start, Math.floor(Date.parse("Thu Apr  4 12:34:56 2024") / 1000));
   assert.deepEqual(parsePsList(""), []);
   assert.deepEqual(parsePsList("garbage"), []);
-});
-
-test("pid-json.mjs writes the shared identity record", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pas-pid-json-"));
-  try {
-    const writer = fileURLToPath(new URL("../src/core/pid-json.mjs", import.meta.url));
-    execFileSync(process.execPath, [writer, dir, String(process.pid)], { stdio: "pipe" });
-    const record = JSON.parse(readFileSync(join(dir, "pid.json"), "utf8")) as {
-      pid: number;
-      pgid: number;
-      starttime: number;
-      bootId: string;
-    };
-    const own = processIdentity(process.pid);
-    assert.ok(own);
-    assert.equal(record.pid, process.pid);
-    assert.equal(record.pgid, own.pgid);
-    assert.equal(record.starttime, own.start);
-    assert.equal(record.bootId, own.bootId);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("darwin identity, descendants and groups use the parsed snapshot", () => {

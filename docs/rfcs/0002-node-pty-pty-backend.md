@@ -41,9 +41,11 @@ Adopt `node-pty` as the PTY backend, behind the existing `pty` capability.
    recording writer. The supervisor is detached and keeps the fd 3 owner watch,
    so `session` still dies with Pi and `workspace` still survives and is
    adopted. Promotion still writes `release` and does not respawn.
-2. **The supervisor writes `pid.json` through the shared identity module.** It
-   uses the same `processIdentity` path as `pipe-supervisor.mjs`. The shell
-   wrapper and its `/proc` parsing are removed.
+2. **The supervisor imports only plain JavaScript.** It is started with a bare
+   `node`, so a TypeScript import cannot resolve from an installed package. It
+   therefore writes no `pid.json`: the registry records the supervisor's
+   identity at spawn with the shared identity module and persists it in
+   `meta.json`.
 3. **The data path keeps its current contract.** `combined.log` remains the
    terminal recording, `stdout.log` and `ptyView.log` remain links to it,
    `pty-size` remains the geometry record, and `shell_read` / `shell_await`

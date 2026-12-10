@@ -47,6 +47,7 @@ This document records what the code does and the decisions that are easy to get 
 | Unreleased — deterministic friction observer, deferred opt-in, zero-payload card, `gh` delivery, `/async-shell-feedback` | Implemented |
 | Unreleased — incident-anchored cards, recovery-aware fallback, failure classification, wait facts in a trace | Implemented |
 | Unreleased — macOS support through capability-selected identity and containment, Node-written pid.json, portable timestamps | Implemented |
+| Unreleased — supervisors are plain JavaScript and write no identity record, an unsealed supervisor exit fails the execution instead of leaving it `running`, supervisor stderr kept in `supervisor.log` | Implemented |
 
 Layout:
 
@@ -56,7 +57,6 @@ src/presentation.ts         every string a person or a model reads back, types o
 src/core/registry.ts        handles, scopes, waiters, completion, cancel ladder, adoption, GC
 src/core/spawn.ts           the two spawn recipes, the PTY wrapper, environment filtering
 src/core/pipe-supervisor.mjs detached pipe owner: file logs, cap, fd 3 watch, exit record
-src/core/pid-json.mjs       pty wrapper identity writer through the shared platform module
 src/core/recording-writer.mjs bounded pty recording: drain, append to the cap, drop the rest
 src/core/records.ts         atomic JSON, log deltas, the stdin FIFO, a replay key's file name
 src/core/log-manager.ts     durable output, sparse line index, drain-not-kill cap, read modes

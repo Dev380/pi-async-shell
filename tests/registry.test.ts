@@ -34,6 +34,32 @@ test("pipe separates stdout and stderr and records the exit code", async () => {
   }
 });
 
+test("a supervisor that dies before it seals an outcome fails the execution", async () => {
+  // The supervisor is launched with `node`, so an option node cannot parse stops
+  // it before its first line runs. That is the shape of the packaging failure
+  // this guards: no exit record, no log, and nothing left to await.
+  const registry = makeRegistry(tempCwd(), {
+    env: {
+      ...process.env,
+      PI_ASYNC_SHELL: "/bin/sh",
+      NODE_OPTIONS: "--pi-async-shell-no-such-option",
+    },
+  });
+  try {
+    const handle = await registry.start({ command: "echo never-runs", scope: "session" });
+    const result = await registry.awaitHandles({ ids: handle.id, waitMs: 5000 });
+    assert.equal(result.settled, true);
+    assert.equal(result.outcomes[0]?.status, "failed");
+    assert.match(String(result.outcomes[0]?.error), /supervisor .* before writing an exit record/);
+    // The command never ran, so the log is empty, and the one place the reason
+    // can appear is the supervisor's own stderr.
+    assert.equal((await registry.read({ id: handle.id })).text, "");
+    assert.match(readFileSync(join(handle.log.dir, "supervisor.log"), "utf8"), /NODE_OPTIONS|bad option/);
+  } finally {
+    await registry.shutdown("quit");
+  }
+});
+
 for (const scope of ["session", "workspace"] as const) {
 test(`the ${scope} pipe log cap drains instead of killing or blocking the child`, async () => {
   const cwd = tempCwd();

@@ -16,7 +16,6 @@ import {
 import { join } from "node:path";
 import { fence, signalGroup, verifyGone } from "./containment.ts";
 import {
-  bootId,
   identityAlive,
   processIdentity,
   sleep,
@@ -362,6 +361,7 @@ export class ShellRegistry {
     spawned.child.on("error", (error) => {
       this.finalizeLater(exec, "failed", { error: error.message });
     });
+    this.watchSupervisorExit(exec, spawned.child);
     this.watchExitRecord(exec);
   }
 
@@ -406,9 +406,56 @@ export class ShellRegistry {
     spawned.child.on("error", (error) => {
       this.finalizeLater(exec, "failed", { error: error.message });
     });
+    this.watchSupervisorExit(exec, spawned.child);
     // The bytes land in the file, not in a pipe we hold, so there is no data
     // event to subscribe to. The exit record is the durable half of completion.
     this.watchExitRecord(exec);
+  }
+
+  /**
+   * Settle the execution when the supervisor it belongs to stops.
+   *
+   * The supervisor is the only writer of `exit.json`, and it is detached: no
+   * stream this process holds ends when it does. Without this, a supervisor that
+   * died before it reached the command left a handle reading `running` over an
+   * execution that never started, and the poll below could only keep saying so.
+   *
+   * A record is the ordinary path and settles the execution the same way the
+   * poll would, one tick sooner. No record means the supervisor stopped before
+   * it could seal anything, which is a failure of the execution, not a
+   * completion: `supervisor.log` holds whatever it said on the way out.
+   */
+  private watchSupervisorExit(exec: Execution, child: ChildProcess): void {
+    child.on("exit", (code, signal) => {
+      if (isExecutionSettled(exec.lifecycle)) return;
+      const exit = readJson<{
+        exitCode?: number | null;
+        signal?: string | null;
+        status?: TerminalShellStatus;
+      }>(join(exec.handle.log.dir, "exit.json"));
+      if (exit) {
+        this.finalizeLater(exec, exit.status ?? executionStatusForExit(exec.lifecycle, exit.exitCode ?? code ?? null, exit.signal ?? signal), {
+          exitCode: exit.exitCode ?? code,
+          signal: exit.signal ?? signal,
+        });
+        return;
+      }
+      // The supervisor is stopped after the command by design, so its own exit
+      // says nothing about how the command ended. A cancellation already asked
+      // for an outcome, and that intent outranks a missing record.
+      if (exec.lifecycle.phase === "running" && exec.lifecycle.stop) {
+        this.finalizeLater(exec, executionStatusForExit(exec.lifecycle, null, signal ?? null), {
+          signal: signal ?? null,
+        });
+        return;
+      }
+      const how = signal ? `was killed by ${signal}` : `exited with ${code ?? "no status"}`;
+      this.finalizeLater(exec, "failed", {
+        exitCode: code,
+        signal,
+        error: `the supervisor ${how} before writing an exit record, so the command never ran; see supervisor.log`,
+      });
+    });
   }
 
   private observeReady(exec: Execution): void {
@@ -1266,23 +1313,19 @@ export class ShellRegistry {
    */
   private watchExitRecord(exec: Execution): void {
     const exitPath = join(exec.handle.log.dir, "exit.json");
-    const pidPath = join(exec.handle.log.dir, "pid.json");
     const check = () => {
       if (isExecutionSettled(exec.lifecycle)) return;
       if (!exec.identity) {
-        const pidRecord = readJson<{ pid: number; pgid: number; starttime: number; bootId?: string }>(
-          pidPath,
-        );
-        if (pidRecord) {
-          exec.handle.pid = pidRecord.pid;
-          exec.handle.pgid = pidRecord.pgid;
-          exec.identity = {
-            bootId: pidRecord.bootId ?? bootId(),
-            pid: pidRecord.pid,
-            start: pidRecord.starttime,
-          };
-          exec.identities.push(exec.identity);
-          exec.meta.identity = exec.identity;
+        // Nothing writes `pid.json` any more: the supervisor's identity is
+        // captured here, at spawn, and persisted in `meta.json` with the rest of
+        // the record. That is also what survives a restart, so it is the copy
+        // adoption reads.
+        const recorded = exec.meta.identity;
+        if (recorded) {
+          exec.handle.pid = recorded.pid;
+          exec.handle.pgid = exec.handle.pgid ?? recorded.pgid;
+          exec.identity = recorded;
+          exec.identities.push(recorded);
         }
       }
       this.refreshBytesFromFiles(exec);

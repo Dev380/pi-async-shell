@@ -57,13 +57,13 @@ spawn(process.execPath, [
   env,                       // filtered ambient env + PI_ASYNC_SHELL_EXEC + PI_ASYNC_SHELL_EXEC_DIR
   detached: true,            // own session and process group
   stdio: durable
-    ? ["ignore", "ignore", "ignore"]
-    : ["ignore", "ignore", "ignore", "pipe"],   // fd 3 is the owner watch
+    ? ["ignore", "ignore", supervisorStderr]
+    : ["ignore", "ignore", supervisorStderr, "pipe"],   // fd 3 is the owner watch
   windowsHide: true,
 })
 ```
 
-Before the supervisor spawns the command, it writes `pid.json` with its own pid, pgid and start time. The write goes through the shared platform identity module; the shell no longer reads `/proc/<pid>/stat`. It then spawns the command:
+The supervisor writes no identity record of its own. It is started with a bare `node`, so every module it imports must be plain JavaScript: Node refuses to strip types under `node_modules`, which is exactly where an installed package lives. The spawning side records the supervisor's identity with the shared platform module and persists it in `meta.json` instead. It then spawns the command:
 
 ```js
 const child = spawn(shell, ["-c", command], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -72,6 +72,8 @@ child.stderr.on("data", (chunk) => append(chunk, stderr));
 ```
 
 `append` writes to `stdout.log` or `stderr.log` and to `combined.log` in arrival order, up to the cap. Past the cap it keeps consuming the pipes and discards the surplus. It writes `log-cap.json` once. When the child closes, the supervisor seals `exit.json` (`exitCode`, `signal`, `endedAt`) and kills itself. No supervisor outlives its sealed outcome.
+
+The supervisor's own stderr is not part of the recording. It goes to `supervisor.log`, because a supervisor that stops before it reaches the command leaves no other trace of why.
 
 The fd 3 watch is the only difference between the scopes. A `session` execution gets a pipe from Pi. The supervisor reads one line from it. `release` means ownership moved to the workspace, so the supervisor stops watching and keeps running. EOF means the owning Pi process died, so the supervisor sends `SIGTERM` to its own process group and `SIGKILL` one second later. The supervisor ignores `SIGTERM`, because a group signal also reaches it. It seals `exit.json` and then kills itself.
 
@@ -83,7 +85,6 @@ One recipe for both scopes. The wrapper is spawned detached and holds no descrip
 #!/bin/sh
 # $1 = exec dir, $2 = 1 when the owner must not be outlived
 d=$1; watch=$2
-# pid.json is written by the Node identity helper before the command
 fifo="$d/stdin.fifo"
 rm -f "$fifo"
 mkfifo "$fifo" || exit 1
@@ -178,8 +179,8 @@ Layout under `.pi/async-shell/{sessions/<sessionId>-<pid>|workspace}/<id>/`:
 | `combined.log` | supervisor (pipe) or the bounded recording writer (pty) | arrival-ordered stream / terminal recording |
 | `ptyView.log` | symlink to `combined.log` (pty only) | recording replayed as a screen |
 | `pty-size` | registry (pty only) | rows and columns given to the PTY |
-| `pid.json` | pipe supervisor (pipe) or Node spawn path (pty) | pid, pgid, start time, written before the command |
 | `exit.json` | supervisor or wrapper | exit code, signal, end time |
+| `supervisor.log` | registry, appended by the supervisor's own stderr | why a supervisor stopped before it could seal an outcome |
 | `completion.json` | registry | the durable completion record |
 | `log-cap.json` | supervisor or recording writer | the cap was reached |
 | `stdin.fifo`, `pty-wrapper.sh`, `pty-launcher.sh`, `recording-writer.mjs` | wrapper (FIFO) and registry (scripts and writer), pty only | the terminal's stdin and spawn recipe |

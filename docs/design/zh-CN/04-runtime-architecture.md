@@ -63,7 +63,7 @@ spawn(process.execPath, [
 })
 ```
 
-在启动命令之前，监督器先写出自己的 `pid.json`（pid、pgid、启动时间）。这次写入经过共享的平台身份模块；shell 不再读取 `/proc/<pid>/stat`。然后它启动命令：
+监督器自身不写身份记录。它由裸 `node` 启动，因此它导入的每个模块都必须是纯 JavaScript：Node 拒绝在 `node_modules` 下剥离类型，而那正是已安装包所在的位置。取而代之的是，启动方用共享的平台模块记录监督器的身份，并写入 `meta.json`。然后它启动命令：
 
 ```js
 const child = spawn(shell, ["-c", command], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -83,7 +83,6 @@ fd 3 监视是两个作用域唯一的区别。`session` 执行拿到一根来�
 #!/bin/sh
 # $1 = 执行目录，$2 = 1 表示所有者不得被活过
 d=$1; watch=$2
-# pid.json 由 Node 身份辅助程序在命令前写出
 fifo="$d/stdin.fifo"
 rm -f "$fifo"
 mkfifo "$fifo" || exit 1
@@ -178,8 +177,8 @@ verify:    集合为空
 | `combined.log` | 监督器（pipe）或有界录制写者（pty） | 按到达顺序的流／终端录制 |
 | `ptyView.log` | 指向 `combined.log` 的链接（仅 pty） | 重放为屏幕的录制 |
 | `pty-size` | 注册表（仅 pty） | 给 PTY 的行列数 |
-| `pid.json` | 管道监督器（pipe）或 Node 启动路径（pty） | pid、pgid、启动时间，在命令之前写出 |
 | `exit.json` | 监督器或包装器 | 退出码、信号、结束时间 |
+| `supervisor.log` | 注册表，由监督器自身的 stderr 追加 | 监督器在封存结果之前停止的原因 |
 | `completion.json` | 注册表 | 持久完成记录 |
 | `log-cap.json` | 监督器或录制写者 | 已到达上限 |
 | `stdin.fifo`、`pty-wrapper.sh`、`pty-launcher.sh`、`recording-writer.mjs` | 包装器（FIFO）与注册表（脚本与写者），仅 pty | 终端的 stdin 与 spawn 配方 |

@@ -9,7 +9,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { processIdentity } from "./identity.ts";
 
 const [dir, shell, command, capArgument, watchArgument] = process.argv.slice(2);
 if (!dir || !shell || command === undefined) {
@@ -26,17 +25,12 @@ function writeJsonAtomic(name, value) {
   renameSync(temporary, path);
 }
 
-function identity() {
-  const own = processIdentity(process.pid);
-  if (!own) throw new Error("cannot read own process identity");
-  writeJsonAtomic("pid.json", {
-    pid: own.pid,
-    pgid: own.pgid,
-    starttime: own.start,
-    bootId: own.bootId,
-  });
-}
-identity();
+// No identity record is written here. The supervisor is started with `node`
+// rather than through the host's TypeScript loader, so every module it imports
+// must be plain JavaScript; `identity.ts` cannot be one of them. The spawning
+// side already records the supervisor's identity (`pid`, `pgid`, start time)
+// with the same implementation and persists it in `meta.json`, which is what
+// adoption reads.
 
 // Command output is plaintext and can hold anything the command printed, so the
 // files are owner-only even when the surrounding umask is permissive.

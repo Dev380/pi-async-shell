@@ -4,6 +4,16 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- Every execution read `running` forever when pi-async-shell was installed as a package. `pipe-supervisor.mjs` and `pid-json.mjs` imported `identity.ts`, and they are started with a bare `node`; Node refuses to strip types under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), so the supervisor died on its first import, before it opened a log or wrote an exit record. It only worked from a source checkout, which is where every test ran.
+- A supervisor that stops before it seals an outcome now fails its execution instead of leaving it `running`. The registry settles from `exit.json` when the supervisor exits, and from an unsealed exit as a failure that names `supervisor.log`. A cancellation that was already requested still reports `cancelled`.
+
+### Changed
+
+- The pipe supervisor writes no `pid.json`. The registry already records the supervisor's identity with the shared platform module and persists it in `meta.json`, which is the copy adoption reads. Removing the record is what lets the supervisor stay plain JavaScript, and Node's own timestamps replace the `pid.json` round trip.
+- A supervisor's own stderr goes to `supervisor.log` in the execution directory rather than being discarded, so a supervisor that dies at startup explains itself.
+
 ## [0.2.8] - 2026-12-07
 
 ### Added
