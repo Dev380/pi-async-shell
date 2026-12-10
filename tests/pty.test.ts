@@ -103,6 +103,34 @@ test("a pty cancel interrupts the terminal instead of waiting out the grace peri
   }
 });
 
+test("the spawn path publishes pid.json, and it carries the endpoint adoption needs", { skip: !pty }, async () => {
+  // The supervisor is plain JavaScript and cannot import the identity module, so
+  // the record is written by the side that has the identity. It is still the one
+  // place a later Pi reads the identity and the input endpoint from, so both have
+  // to be there before the command starts.
+  const registry = makeRegistry(tempCwd("pas-pty-"));
+  try {
+    const handle = await registry.start({ command: "sleep 5", binding: "pty", scope: "session" });
+    const path = join(handle.log.dir, "pid.json");
+    assert.equal(await waitFor(() => existsSync(path), 5000), true, "pid.json must be written at spawn");
+    const record = JSON.parse(readFileSync(path, "utf8")) as {
+      pid: number;
+      pgid?: number;
+      starttime: number;
+      bootId: string;
+      input?: string;
+    };
+    assert.equal(record.pid, handle.pid);
+    assert.equal(record.pgid, handle.pgid);
+    assert.ok(record.starttime > 0, "the start time is the identity half, not a placeholder");
+    assert.match(record.bootId, /\S/);
+    assert.equal(record.input, ptyInputPath(handle.log.dir, handle.id));
+    assert.equal(existsSync(join(handle.log.dir, "identity-error.json")), false);
+  } finally {
+    await registry.shutdown("quit");
+  }
+});
+
 test("a pty has one stream, and a stderr request says so instead of timing out", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {
