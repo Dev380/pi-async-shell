@@ -124,6 +124,18 @@ A wait that expires kills nothing. The result note says whether a completion eve
 | `shell_cancel` | Run the graceful-to-force cancellation ladder and verify that the process tree is gone. |
 | `shell_status` | Inspect one handle or all active handles (point-in-time snapshot, not a polling primitive). |
 
+## The seven tools
+
+If seven declarations are too much of a host's budget, `src/lean.ts` is an opt-in entry that registers **one** tool, `shell`, over the same runtime. Per-operation parameter schemas and guidelines stay local until the model asks for them with `op=help`, so the always-on surface is one description and one operation enum: about 370 tokens against 2,009, a saving of roughly 82% on Pi 1.7.
+
+It is deliberately not in `pi.extensions`, so installing this package changes nothing. Load it by naming the file, and use it instead of the seven-tool entry rather than alongside it:
+
+```sh
+pi -e ./node_modules/pi-async-shell/src/lean.ts
+```
+
+Every operation routes to the same runtime tool with the same parameters; `start`, `await`, `read`, `promote`, `send`, `cancel` and `status` are the `op` values. The tests in `tests/lean*.test.mjs` are the facade's own suite.
+
 ## The 2 × 2 execution space: ownership × I/O
 
 Every cell combines freely, with no multiplexer and no respawn on `shell_promote`:

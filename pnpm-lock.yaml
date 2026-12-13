@@ -181,6 +181,9 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: 1.6.0
         version: 1.6.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.0)
+      '@earendil-works/pi-tui':
+        specifier: 1.6.0
+        version: 1.6.0
       '@informalsystems/quint':
         specifier: 0.34.0
         version: 0.34.0
@@ -190,6 +193,9 @@ importers:
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
+      jiti:
+        specifier: 2.7.0
+        version: 2.7.0
       node:
         specifier: runtime:26.13.1
         version: runtime:26.13.1
