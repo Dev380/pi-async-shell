@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+  <title id="title">pi-async-shell</title>
+  <desc id="desc">A coral prompt and parallel blue and yellow execution tracks above the package name.</desc>
+  <rect width="1280" height="720" fill="#161D27"/>
+  <path fill="#252F3D" d="M0 0H1280V32H0Z"/>
+  <path fill="#4D9ABF" d="M0 0H792V32H0Z"/>
+  <g fill="none" stroke="#29394D" stroke-width="12" id="tracks">
+    <path d="M0 152H192V232H368M0 312H288M0 448H144V392H240"/>
+    <path d="M1280 152H1088V232H912M1280 312H992M1280 448H1136V392H1040"/>
+  </g>
+  <path fill="#4B607C" d="M272 296h32v32h-32zM976 296h32v32h-32z"/>
+  <g transform="translate(460 128) scale(.75)">
+    <path fill="#F09082" d="M0 0h104v104H0zM104 104h104v104H104zM0 208h104v104H0z"/>
+    <path fill="#4D9ABF" d="M264 0h216v104H264z"/>
+    <path fill="#4B607C" d="M264 152h96v104h-96z"/>
+    <path fill="#F1BE58" d="M384 152h96v104h-96z"/>
+    <path fill="#EBE7E4" d="M0 352h480v52H0z"/>
+  </g>
+  <text x="640" y="566" text-anchor="middle" fill="#EBE7E4"
+        font-family="JetBrainsMono Nerd Font, DejaVu Sans Mono, monospace" font-weight="bold" font-size="112">pi-async-shell</text>
+</svg>

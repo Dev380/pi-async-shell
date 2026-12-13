@@ -4,6 +4,10 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Changed
+
+- The [Pi package gallery](https://pi.dev/packages/pi-async-shell) reads a landscape frame, so the square icon was fitted to it and its transparent margins showed as bands down either side. `docs/assets/banner.svg` redraws the same stepped prompt, execution tracks and log bar on an opaque Evening Blue field at 1280x720, `docs/assets/banner.png` is the published 16:9 render, and `pi.image` points at the banner. `docs/assets/logo.svg` still fronts both READMEs.
+
 ## [0.3.1] - 2026-12-13
 
 ### Changed

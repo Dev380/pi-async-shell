@@ -49,7 +49,7 @@
     "LICENSE"
   ],
   "pi": {
-    "image": "https://raw.githubusercontent.com/Zhuocheng-Lang/pi-async-shell/main/docs/assets/logo.png",
+    "image": "https://raw.githubusercontent.com/Zhuocheng-Lang/pi-async-shell/main/docs/assets/banner.png",
     "extensions": [
       "./src/extension.ts"
     ],
