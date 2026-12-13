@@ -321,7 +321,14 @@ export class ShellRegistry {
 
     if (!isExecutionSettled(exec.lifecycle) && params.timeoutSeconds && params.timeoutSeconds > 0) {
       exec.timeoutTimer = setTimeout(() => {
-        void this.enforceTimeout(exec);
+        // A timer cannot await, and a rejected `enforceTimeout` would reach the
+        // host process as an unhandled rejection.
+        void this.enforceTimeout(exec).catch((error: unknown) => {
+          this.options.onDiagnostic?.(
+            `could not enforce the timeout on ${exec.handle.id}: ${(error as Error).message}`,
+            exec.handle,
+          );
+        });
       }, params.timeoutSeconds * 1000);
       exec.timeoutTimer.unref?.();
     }
@@ -468,11 +475,20 @@ export class ShellRegistry {
   }
 
 
+  private persistLater(exec: Execution): void {
+    void this.persist(exec).catch((error: unknown) => {
+      this.options.onDiagnostic?.(
+        `could not persist ${exec.handle.id}: ${(error as Error).message}`,
+        exec.handle,
+      );
+    });
+  }
+
   private markReady(exec: Execution): void {
     if (exec.handle.readyAt || isTerminal(exec.handle.status)) return;
     exec.handle.readyAt = now();
     exec.meta.readyAt = exec.handle.readyAt;
-    void this.persist(exec);
+    this.persistLater(exec);
     this.options.onReady?.({ ...exec.handle });
     this.emit();
   }
@@ -727,7 +743,7 @@ export class ShellRegistry {
             if (!aborted && options?.consumeSettles !== false) {
               exec.handle.consumedByAwait = true;
               exec.meta.consumedByAwait = true;
-              void this.persist(exec);
+              this.persistLater(exec);
             }
           } else {
             stillRunning.push({ ...exec.handle });

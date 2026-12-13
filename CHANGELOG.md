@@ -8,6 +8,7 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 - Every execution read `running` forever when pi-async-shell was installed as a package. The supervisors are started with a bare `node` from `node_modules`, where Node refuses to strip types (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), and their import graph reached `records.ts`, `identity.ts` and `supervisor-control.mjs`'s TypeScript imports. A static import fails at link time, before any code runs, so the supervisor died before it opened a log or sealed an exit record — and `d840744`'s fail-soft identity write could not catch it, because the throw happened before that module was evaluated. It only worked from a source checkout, which is where the tests ran.
 - A supervisor that stops before it seals an outcome now fails its execution instead of leaving it `running`. The registry settles from `exit.json` when the supervisor exits, and from an unsealed exit as a failure that names `supervisor.log`. A cancellation that was already requested still reports `cancelled`.
+- Three durable writes that run from a callback could reject into the host process. `markReady` and the consume-on-await update persisted without a handler, and the timeout timer called `enforceTimeout` without one, so a write that lost its directory — an execution directory removed underneath it is enough — surfaced as an unhandled rejection and could take every other execution with it. They now report through `onDiagnostic`, which is what `finalizeLater` already documented and did.
 
 ### Changed
 
