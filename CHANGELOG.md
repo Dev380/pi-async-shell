@@ -4,6 +4,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### Changed
 
 - Reviewed friction reports now use the short title `friction report`, carry `friction` plus `friction/<signal>` labels, and are closed as `not planned` after filing so they stay out of the open backlog. The old `feedback/friction` default and long signal-name titles are retired. A missing-label creation still retries without labels, the close has its own five-second deadline so a hung `gh` cannot hold the settled turn for a second full timeout, and a close failure reports the created issue without filing a duplicate. Reopen a closed report when it needs maintainer action.
@@ -307,7 +309,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.0
 [0.2.10]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.10
 [0.2.9]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.9
