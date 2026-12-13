@@ -4,6 +4,10 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Reviewed friction reports now use the short title `friction report`, carry `friction` plus `friction/<signal>` labels, and are closed as `not planned` after filing so they stay out of the open backlog. The old `feedback/friction` default and long signal-name titles are retired. A missing-label creation still retries without labels, the close has its own five-second deadline so a hung `gh` cannot hold the settled turn for a second full timeout, and a close failure reports the created issue without filing a duplicate. Reopen a closed report when it needs maintainer action.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

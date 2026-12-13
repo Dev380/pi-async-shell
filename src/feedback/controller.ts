@@ -24,7 +24,7 @@
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { frictionTitle, MAX_SIGNAL_ROWS, renderFeedbackCard, signalSummary, feedbackIssueUrl } from "./card.ts";
+import { frictionIssueLabels, frictionTitle, MAX_SIGNAL_ROWS, renderFeedbackCard, signalSummary, feedbackIssueUrl } from "./card.ts";
 import { deliverFeedback, type DeliveryOptions, type DeliveryResult } from "./delivery.ts";
 import {
   FrictionObserver,
@@ -46,12 +46,7 @@ import {
   type FeedbackMode,
   type FeedbackPreferences,
 } from "./preferences.ts";
-import {
-  FEEDBACK_LABEL,
-  FEEDBACK_REPOSITORY,
-  type FeedbackEnvironment,
-  type FrictionEvent,
-} from "./types.ts";
+import { FEEDBACK_REPOSITORY, type FeedbackEnvironment, type FrictionEvent } from "./types.ts";
 
 /** The four dialogs this policy needs. `ExtensionUIContext` satisfies it structurally. */
 export interface FeedbackUiPort {
@@ -268,7 +263,7 @@ export class FeedbackController {
       );
       return {
         kind: "fallback",
-        url: feedbackIssueUrl(card, { repository: FEEDBACK_REPOSITORY, label: FEEDBACK_LABEL }),
+        url: feedbackIssueUrl(card, { repository: FEEDBACK_REPOSITORY, labels: frictionIssueLabels(signals) }),
         path,
       };
     }
@@ -333,10 +328,10 @@ export class FeedbackController {
     try {
       result = await deliverFeedback(approved, {
         repository: FEEDBACK_REPOSITORY,
-        label: FEEDBACK_LABEL,
         title: frictionTitle(signals),
         reportPath: this.reportPath,
         ...this.delivery,
+        labels: this.delivery.labels ?? frictionIssueLabels(signals),
       });
     } catch (error) {
       ui.notify("async-shell feedback: delivery failed: " + message(error), "error");
@@ -345,7 +340,14 @@ export class FeedbackController {
     this.frictionObserver.markPrompted(signals.map((event) => event.id));
     if (result.kind === "issue") {
       clearSpool(this.spoolPath);
-      ui.notify("async-shell feedback: filed " + result.url, "info");
+      if (result.closed) {
+        ui.notify(`async-shell feedback: filed ${result.url} (closed)`, "info");
+      } else {
+        ui.notify(
+          `async-shell feedback: filed ${result.url}, but it remains open because it could not be closed safely. Close it manually to keep it out of the open backlog.`,
+          "warning",
+        );
+      }
       return result;
     }
     ui.notify(

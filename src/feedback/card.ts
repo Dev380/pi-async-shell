@@ -24,6 +24,8 @@ import {
   EXIT_SOURCE_VALUES,
   FEEDBACK_LABEL,
   FEEDBACK_REPOSITORY,
+  FEEDBACK_TITLE,
+  FRICTION_ISSUE_LABELS,
   FRICTION_KINDS,
   FRICTION_LABELS,
   SHAPE_ENUM_FIELDS,
@@ -72,7 +74,8 @@ export interface FeedbackCardInput {
 
 export interface IssueUrlOptions {
   repository?: string;
-  label?: string;
+  /** Every label the pre-filled URL asks for; the parent label alone by default. */
+  labels?: readonly string[];
   title?: string;
 }
 
@@ -235,22 +238,29 @@ function isOther(entry: TraceEntry | undefined): boolean {
   return entry === undefined || !TRACE_TOOL_NAMES.includes(entry.tool);
 }
 
-/** The signals present, in declaration order, with duplicates removed. */
-export function signalLabels(frictions: readonly FrictionEvent[]): string[] {
+/** The signal kinds present, in declaration order, with duplicates removed. */
+function signalKinds(frictions: readonly FrictionEvent[]): FrictionKind[] {
   const present = new Set<FrictionKind>();
   for (const friction of frictions) {
     const kind = FRICTION_KINDS.find((candidate) => candidate === friction.kind);
     if (kind) present.add(kind);
   }
-  return FRICTION_KINDS.filter((kind) => present.has(kind)).map((kind) => FRICTION_LABELS[kind]);
+  return FRICTION_KINDS.filter((kind) => present.has(kind));
 }
 
-/** The issue title: one phrase per signal kind. */
-export function frictionTitle(frictions: readonly FrictionEvent[]): string {
-  const labels = signalLabels(frictions);
-  return labels.length === 0
-    ? "pi-async-shell friction report"
-    : "pi-async-shell friction: " + labels.join(", ");
+/** The human-readable signals printed in prompts and cards. */
+export function signalLabels(frictions: readonly FrictionEvent[]): string[] {
+  return signalKinds(frictions).map((kind) => FRICTION_LABELS[kind]);
+}
+
+/** The parent label plus one machine-readable sublabel per signal kind. */
+export function frictionIssueLabels(frictions: readonly FrictionEvent[]): string[] {
+  return [FEEDBACK_LABEL, ...signalKinds(frictions).map((kind) => FRICTION_ISSUE_LABELS[kind])];
+}
+
+/** The title stays short; labels carry the signal kinds. */
+export function frictionTitle(_frictions: readonly FrictionEvent[]): string {
+  return FEEDBACK_TITLE;
 }
 
 /** One line for `ctx.ui.confirm`. */
@@ -390,8 +400,8 @@ export function renderFeedbackCard(input: FeedbackCardInput): string {
 /** The pre-filled "new issue" URL the fallback path hands to a person. */
 export function feedbackIssueUrl(card: string, options: IssueUrlOptions = {}): string {
   const repository = options.repository ?? FEEDBACK_REPOSITORY;
-  const label = options.label ?? FEEDBACK_LABEL;
-  const title = options.title ?? "pi-async-shell friction report";
+  const labels = options.labels ?? [FEEDBACK_LABEL];
+  const title = options.title ?? FEEDBACK_TITLE;
   const build = (body: string): string =>
     "https://github.com/" +
     repository +
@@ -400,7 +410,7 @@ export function feedbackIssueUrl(card: string, options: IssueUrlOptions = {}): s
     "&body=" +
     encodeURIComponent(body) +
     "&labels=" +
-    encodeURIComponent(label);
+    encodeURIComponent(labels.join(","));
 
   const url = build(card);
   if (url.length <= MAX_URL_LENGTH) return url;
