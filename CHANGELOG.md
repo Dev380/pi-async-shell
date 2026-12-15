@@ -4,6 +4,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-15
+
 ### Changed
 
 - The toolchain moved to caret ranges and the latest releases: Pi host packages 1.10.0, `@types/node` 22.20.8 on the Node 22 line, `@informalsystems/quint` 0.35.0, TypeScript 7.0.2, `fast-check` 4.11.0, optional `node-pty` `^1.1.0`, and pnpm 12.29.0. The Pi host packages and `typebox` are declared once in `peerDependencies` and resolved through pnpm's `autoInstallPeers` instead of repeating them in `devDependencies`. The Node floor is 22.24.0 in `.nvmrc`, `.node-version`, `engines.node` and the CI floor job, while `devEngines.runtime` follows the latest Node 26 LTS, 26.15.0, through a caret range; `pnpm-lock.yaml` records the resolved versions.
@@ -315,7 +317,8 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.2
 [0.3.1]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.0
 [0.2.10]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.10
