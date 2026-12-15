@@ -274,10 +274,15 @@ test("graceful cancel uses SIGTERM before the fence", { skip: !signals }, async 
   const registry = makeRegistry(tempCwd());
   try {
     const handle = await registry.start({
-      command: "trap 'echo got-term; exit 0' TERM; sleep 60",
+      command: "trap 'echo got-term; exit 0' TERM; touch \"$PI_ASYNC_SHELL_EXEC_DIR/ready\"; sleep 60",
       scope: "session",
     });
-    await sleep(200);
+    const ready = await registry.awaitHandles({
+      ids: [handle.id],
+      until: { kind: "ready" },
+      waitMs: 5000,
+    });
+    assert.equal(ready.timedOutWaiting, false, "the trap must be installed before cancel");
     const results = await registry.cancel({ ids: handle.id, ladder: "graceful", graceMs: 3000 });
     assert.equal(results[0]?.status, "cancelled");
     assert.equal(results[0]?.verifiedGone, true);

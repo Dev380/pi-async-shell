@@ -11,6 +11,7 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 ### Fixed
 
 - A settle now reaches `onSettle` before `finalize` awaits the `meta.json` write, so a waiter woken by a sibling's emit cannot observe a terminal handle before its completion record is queued. This closes the race that let the single-shot settle boundary deliver two completion messages instead of one.
+- The graceful-cancel test waits for its TERM trap through the readiness marker instead of racing a fixed 200 ms sleep, which on a slow macOS runner sent SIGTERM to the supervisor before the shell installed the trap.
 
 ## [0.3.2] - 2026-12-15
 
