@@ -42,7 +42,7 @@ Pi 内置的 `bash` 工具会一直阻塞到进程退出，无法驱动常驻开
 
 ## 安装与 30 秒极速试用
 
-环境要求：Linux 或 macOS、Node.js 22.19 或更高版本、Pi。`pty` 绑定使用可选的 `node-pty` 依赖。没有可用的原生后端时，启动 `pty` 会报告能力错误，`pipe` 仍可使用。
+环境要求：Linux 或 macOS、Node.js 22.24 或更高版本、Pi。`pty` 绑定使用可选的 `node-pty` 依赖。没有可用的原生后端时，启动 `pty` 会报告能力错误，`pipe` 仍可使用。
 
 Windows 阶段 1 已经在代码树里（`src/core/win32.ts`、shell 方言层、一个非阻塞的 CI 作业），但本版本不支持：`package.json` 的 `os` 不含 `win32`，所有入口都会拒绝该平台。它的 pty 绑定还没有在 ConPTY 上打通输入与 `^C`。
 

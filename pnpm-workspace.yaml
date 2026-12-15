@@ -1,10 +1,9 @@
 # pnpm reads its settings from this file instead of .npmrc (pnpm >= 10.13).
 #
 # The published package has one optional native dependency for PTY. Pi supplies
-# the runtime host packages declared in peerDependencies. The same
-# packages are pinned in devDependencies so that `pnpm install` builds one
-# reproducible tree for the type checker, the tests and the benchmark, instead
-# of resolving whatever the registry serves that day.
+# the runtime host packages declared in peerDependencies. pnpm's
+# autoInstallPeers installs them for the type checker, the tests and the
+# benchmark, and pnpm-lock.yaml records one resolved tree for all three.
 #
 # `scripts/link-host.mjs` adds bench-only symlinks on top of that tree. pnpm's
 # pre-run dependency check cannot see them, treats node_modules as a stale
@@ -18,6 +17,6 @@ engineStrict: true
 # Dependency install scripts are denied unless explicitly allowed. node-pty
 # uses the bundled prebuild when available and otherwise builds locally.
 allowBuilds:
-  node-pty@1.1.0: true
+  node-pty: true
   '@google/genai': false
   protobufjs: false

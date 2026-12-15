@@ -6,6 +6,8 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ### Changed
 
+- The toolchain moved to caret ranges and the latest releases: Pi host packages 1.10.0, `@types/node` 22.20.8 on the Node 22 line, `@informalsystems/quint` 0.35.0, TypeScript 7.0.2, `fast-check` 4.11.0, optional `node-pty` `^1.1.0`, and pnpm 12.29.0. The Pi host packages and `typebox` are declared once in `peerDependencies` and resolved through pnpm's `autoInstallPeers` instead of repeating them in `devDependencies`. The Node floor is 22.24.0 in `.nvmrc`, `.node-version`, `engines.node` and the CI floor job, while `devEngines.runtime` follows the latest Node 26 LTS, 26.15.0, through a caret range; `pnpm-lock.yaml` records the resolved versions.
+- `scripts/prompt-surface.mjs` measures the Pi 1.10 codemode catalogue through `createCodemodeSection`; Pi 1.10 moved the section out of `prepareLoadout`'s returned descriptions, which broke the prompt-surface test on the upgrade.
 - The [Pi package gallery](https://pi.dev/packages/pi-async-shell) reads a landscape frame, so the square icon was fitted to it and its transparent margins showed as bands down either side. `docs/assets/banner.svg` redraws the same stepped prompt, execution tracks and log bar on an opaque Evening Blue field at 1280x720, `docs/assets/banner.png` is the published 16:9 render, and `pi.image` points at the banner. `docs/assets/logo.svg` still fronts both READMEs.
 
 ## [0.3.1] - 2026-12-13

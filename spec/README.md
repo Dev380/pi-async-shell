@@ -6,8 +6,9 @@ states the contract in prose and `tests/` pins the cases the design names; these
 files cover the gap.
 
 The specifications are [Quint](https://quint-lang.org/). The checker is a
-devDependency pinned at `0.34.0`, so every checkout reads the model with the
-version it was last checked with instead of whatever `@latest` serves that day.
+devDependency ranged at `^0.35.0` and resolved to `0.35.0` in `pnpm-lock.yaml`,
+so every checkout reads the model with the version it was last checked with
+instead of whatever `@latest` serves that day.
 `pnpm verify` does not run it, because a model is read when a contract changes,
 not on every commit.
 
@@ -42,7 +43,7 @@ The install includes the checker, not the evaluator. `quint run` defaults to the
 `~/.quint/` on its first run and reuses it afterwards; `--backend=typescript`
 runs without that download. Neither path runs at `pnpm install` time.
 
-The pinned `0.34.0` was checked against this model on 2026-11-25:
+The resolved `0.35.0` was checked against this model on 2026-12-15:
 `pnpm run spec:typecheck` reported nothing, and `pnpm run spec:run` reported
 `[ok] No violation found`.
 

@@ -78,7 +78,7 @@ body:
     attributes:
       label: Distribution, kernel and Node.js version
       description: Output of uname -srm and node --version.
-      placeholder: Linux 6.16.7-arch1-1 x86_64, node v22.19.0
+      placeholder: Linux 6.16.7-arch1-1 x86_64, node v22.24.0
     validations:
       required: true
 

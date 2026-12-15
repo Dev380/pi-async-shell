@@ -15,7 +15,10 @@ type Manifest = {
   repository?: { url?: string };
   pi?: { image?: string };
   os?: string[];
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
   scripts?: Record<string, string>;
 };
 
@@ -29,14 +32,27 @@ function githubRepo(url: string): { owner: string; repo: string } | null {
   return match ? { owner: match[1], repo: match[2] } : null;
 }
 
-test("only POSIX installs are allowed and the native PTY backend is pinned and optional", () => {
+test("only POSIX installs are allowed and the native PTY backend is optional and range-declared", () => {
   const pkg = manifest();
   // Windows phase 1 is staged in the tree and disabled, so npm must refuse the
   // install there rather than serve a pty binding that cannot deliver input.
   assert.deepEqual(pkg.os, ["linux", "darwin"]);
-  assert.equal(pkg.optionalDependencies?.["node-pty"], "1.1.0");
+  assert.equal(pkg.optionalDependencies?.["node-pty"], "^1.1.0");
   for (const hook of ["preinstall", "install", "postinstall"]) {
     assert.equal(pkg.scripts?.[hook], undefined, `${hook} must not download a binary`);
+  }
+});
+
+test("each dependency is declared in one section", () => {
+  const pkg = manifest();
+  const sections = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
+  const seen = new Map<string, string>();
+  for (const section of sections) {
+    for (const name of Object.keys(pkg[section] ?? {})) {
+      const previous = seen.get(name);
+      assert.equal(previous, undefined, `${name} is declared in both ${previous} and ${section}`);
+      seen.set(name, section);
+    }
   }
 });
 

@@ -42,7 +42,7 @@ See [bench/REPORT.md](bench/REPORT.md) for the full reproduction methodology, pe
 
 ## Install & try in 30 seconds
 
-Requirements: Linux or macOS, Node.js 22.19 or later, and Pi. The `pty` binding uses the optional `node-pty` dependency. If no working native backend is available, starting a `pty` reports a capability error and `pipe` remains available.
+Requirements: Linux or macOS, Node.js 22.24 or later, and Pi. The `pty` binding uses the optional `node-pty` dependency. If no working native backend is available, starting a `pty` reports a capability error and `pipe` remains available.
 
 Windows phase 1 is staged in the tree — `src/core/win32.ts`, the shell dialect layer and a non-blocking CI job — and is not supported in this release: `package.json` does not list `win32` in `os`, and every entry point refuses that platform. Its pty binding does not yet deliver input or `^C` through ConPTY.
 

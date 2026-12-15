@@ -1,7 +1,7 @@
 {
   "name": "pi-async-shell",
   "version": "0.3.1",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.29.0",
   "description": "Supervised async, background, and interactive shell executions for Pi — session/workspace ownership, readiness waits, searchable logs, and PTY input.",
   "type": "module",
   "license": "MPL-2.0",
@@ -85,24 +85,21 @@
     "typebox": "*"
   },
   "optionalDependencies": {
-    "node-pty": "1.1.0"
+    "node-pty": "^1.1.0"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@informalsystems/quint": "0.34.0",
-    "@types/node": "22.20.5",
-    "fast-check": "4.11.0",
-    "typebox": "1.3.27",
-    "typescript": "7.0.2"
+    "@informalsystems/quint": "^0.35.0",
+    "@types/node": "^22.20.8",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2"
   },
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.24.0"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "26.13.1",
+      "version": "^26.15.0",
       "onFail": "download"
     }
   }
