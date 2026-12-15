@@ -529,6 +529,11 @@ export class ShellRegistry {
       /* ignore */
     }
 
+    // Announce before the first await: transitionLifecycle makes the terminal
+    // state visible to status and awaiters, so onSettle must have the record
+    // before a sibling's emit can wake a waiter. Persisting meta.json follows
+    // and cannot change the completion record that is already on disk.
+    this.options.onSettle?.({ ...exec.handle }, record);
     try {
       await this.persist(exec);
     } catch (error) {
@@ -539,7 +544,6 @@ export class ShellRegistry {
         exec.handle,
       );
     }
-    this.options.onSettle?.({ ...exec.handle }, record);
     this.emit();
   }
 
