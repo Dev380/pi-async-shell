@@ -4,6 +4,10 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Pushing a `v*` tag now creates the GitHub release from the matching `CHANGELOG.md` section as well as publishing the npm package. The publish workflow grants `contents: write` for the release step, skips an existing release, and marks a tag containing a hyphen as a prerelease.
+
 ## [0.3.2] - 2026-12-15
 
 ### Changed
