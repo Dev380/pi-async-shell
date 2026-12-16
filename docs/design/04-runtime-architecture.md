@@ -64,7 +64,7 @@ spawn(process.execPath, [
 })
 ```
 
-The spawning side writes `pid.json` before the supervisor starts the command: it has the supervisor's pid, it reads the identity with the shared platform module, and it knows the endpoint it published.
+The spawning side writes `pid.json` on a best-effort basis immediately after spawning the supervisor. It reads the supervisor's identity through the shared platform module and records the PTY input endpoint when there is one. The supervisor does not wait for that write before starting the command.
 
 The supervisor and everything it imports is plain JavaScript. It is started with a bare `node` from wherever the package was installed, which is always under `node_modules`, and Node refuses to strip types there (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`); a static import of a `.ts` module fails at link time, before any code runs. So the supervisor's import graph holds only `node:` modules and `.mjs` files: the records it writes come from `supervisor-io.mjs`, and the owner protocol and signals from `supervisor-control.mjs`.
 
@@ -155,7 +155,7 @@ Layout under `.pi/async-shell/{sessions/<sessionId>-<pid>|workspace}/<id>/`:
 | `combined.log` | supervisor (pipe) or the bounded recording writer (pty) | arrival-ordered stream / terminal recording |
 | `ptyView` stream | mapped to `combined.log` (pty only), without a second file | recording replayed as a screen |
 | `pty-size` | spawn path (pty only) | rows and columns given to the PTY |
-| `pid.json` | spawn path | pid, optional pgid, start time, and the input endpoint; written before the command |
+| `pid.json` | spawn path | pid, optional pgid, start time, and the input endpoint; written on a best-effort basis after spawning the supervisor, without blocking the command |
 | `exit.json` | either supervisor | exit code, signal, end time |
 | `completion.json` | registry | the durable completion record |
 | `log-cap.json` | supervisor or recording writer | the cap was reached |

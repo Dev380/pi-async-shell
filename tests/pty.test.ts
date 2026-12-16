@@ -11,6 +11,22 @@ async function waitForStdin(dir: string, id: string): Promise<void> {
   assert.equal(await waitFor(() => existsSync(ptyInputPath(dir, id)), 5000), true, "the pty stdin socket must exist");
 }
 
+test("PTY supervisor startup failure does not wait for the readiness timeout", async () => {
+  const registry = makeRegistry(tempCwd(), {
+    env: { ...process.env, PI_ASYNC_SHELL: "/bin/sh", NODE_OPTIONS: "--pi-async-shell-no-such-option" },
+  });
+  try {
+    const startedAt = Date.now();
+    await assert.rejects(
+      registry.start({ command: "echo never-runs", binding: "pty", scope: "session" }),
+      /supervisor\.log/i,
+    );
+    assert.ok(Date.now() - startedAt < 5000, "startup failure should not wait for the readiness timeout");
+  } finally {
+    await registry.shutdown("quit");
+  }
+});
+
 test("pty gives the child a terminal and accepts stdin", { skip: !pty }, async () => {
   const registry = makeRegistry(tempCwd("pas-pty-"));
   try {

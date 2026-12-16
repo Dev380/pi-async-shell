@@ -64,7 +64,7 @@ spawn(process.execPath, [
 })
 ```
 
-启动方在监督器启动命令之前写出 `pid.json`：它已有监督器的 pid，用共享平台模块读取身份，并且知道它发布的端点。
+启动方在启动监督器后立即尽力写出 `pid.json`。它通过共享平台模块读取监督器身份，并在有 PTY 输入端点时记录该端点。监督器不会等待这次写入完成再启动命令。
 
 监督器及其导入的一切都是纯 JavaScript。它由裸 `node` 从包安装的位置启动，而那个位置总在 `node_modules` 下，Node 拒绝在那里剥离类型（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`）；对 `.ts` 模块的静态导入会在链接期失败，早于任何代码运行。因此监督器的导入图只包含 `node:` 模块与 `.mjs` 文件：它写的记录来自 `supervisor-io.mjs`，所有者协议与信号来自 `supervisor-control.mjs`。
 
@@ -155,7 +155,7 @@ POSIX 上的三个视图覆盖三种不同的逃逸。标签能活过被重新�
 | `combined.log` | 监督器（pipe）或有界录制写者（pty） | 按到达顺序的流／终端录制 |
 | `ptyView` 流 | 映射到 `combined.log`（仅 pty），不创建第二个文件 | 重放为屏幕的录制 |
 | `pty-size` | 启动路径（仅 pty） | 给 PTY 的行列数 |
-| `pid.json` | 启动路径 | pid、可选 pgid、启动时间，以及输入端点；在命令之前写出 |
+| `pid.json` | 启动路径 | pid、可选 pgid、启动时间，以及输入端点；启动监督器后尽力写出，不阻塞命令 |
 | `exit.json` | 两种监督器之一 | 退出码、信号、结束时间 |
 | `completion.json` | 注册表 | 持久完成记录 |
 | `log-cap.json` | 监督器或录制写者 | 已到达上限 |

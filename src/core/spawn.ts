@@ -137,16 +137,20 @@ function spawnSupervisor(
   const supervisor = fileURLToPath(new URL(entry, import.meta.url));
   const shellArgs = ctx.shellArgs ?? ["-c", ctx.command];
   const stderr = supervisorStderr(ctx.dir);
-  const child = spawn(process.execPath, [supervisor, ctx.dir, ctx.shell, JSON.stringify(shellArgs), watch ? "1" : "0", ...args], {
-    cwd: ctx.cwd,
-    env: childEnv(ctx),
-    detached: true,
-    stdio: [watch ? "pipe" : "ignore", "ignore", stderr],
-    windowsHide: true,
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(process.execPath, [supervisor, ctx.dir, ctx.shell, JSON.stringify(shellArgs), watch ? "1" : "0", ...args], {
+      cwd: ctx.cwd,
+      env: childEnv(ctx),
+      detached: true,
+      stdio: [watch ? "pipe" : "ignore", "ignore", stderr],
+      windowsHide: true,
+    });
+  } finally {
+    // The child inherits its own descriptor; the parent always closes its copy.
+    if (typeof stderr === "number") closeSync(stderr);
+  }
   child.unref();
-  // The child holds its own descriptor; this one belongs to the parent.
-  if (typeof stderr === "number") closeSync(stderr);
   writePidRecord(ctx.dir, child.pid, published);
   const owner = child.stdin ?? undefined;
   owner?.on("error", () => undefined);
@@ -190,9 +194,9 @@ function writePidRecord(dir: string, pid: number | undefined, published: Record<
 /**
  * A supervisor's own stderr, kept for the case that has no other witness.
  *
- * A supervisor that dies before it seals `exit.json` leaves an execution with no
- * bytes and no record, which the registry can only report as a start that never
- * took. Its stack trace is the one thing that explains why.
+ * A supervisor that dies before it seals `exit.json` leaves an execution with
+ * no reliable command outcome. Its stack trace is the one thing that explains
+ * why the supervisor stopped.
  */
 function supervisorStderr(dir: string): number | "ignore" {
   try {
