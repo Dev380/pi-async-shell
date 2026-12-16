@@ -3,6 +3,8 @@ import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  CLOSE_TIMEOUT_MS,
+  COMMAND_TIMEOUT_MS,
   deliverFeedback,
   spawnCommand,
   type CommandOutcome,
@@ -18,12 +20,19 @@ import { tempCwd } from "./helpers.ts";
  * to reject — a missing binary in a settled handler must resolve, not throw.
  */
 
-function runner(outcomes: CommandOutcome[]): { run: CommandRunner; calls: { command: string; args: string[]; input?: string }[] } {
-  const calls: { command: string; args: string[]; input?: string }[] = [];
+interface RecordedCall {
+  command: string;
+  args: string[];
+  input?: string;
+  timeoutMs?: number;
+}
+
+function runner(outcomes: CommandOutcome[]): { run: CommandRunner; calls: RecordedCall[] } {
+  const calls: RecordedCall[] = [];
   return {
     calls,
     async run(command, args, options) {
-      calls.push({ command, args, input: options?.input });
+      calls.push({ command, args, input: options?.input, timeoutMs: options?.timeoutMs });
       const outcome = outcomes.shift();
       if (!outcome) throw new Error("unexpected command: " + command + " " + args.join(" "));
       return outcome;
@@ -45,15 +54,17 @@ test("spawnCommand resolves for a binary that does not exist", async () => {
   assert.match(outcome.stderr, /ENOENT|spawn/i);
 });
 
-test("a filed issue reports the URL gh printed", async () => {
+test("a filed issue is closed and reports the URL gh printed", async () => {
   const fake = runner([
     { exitCode: 0, stdout: "Creating issue in Zhuocheng-Lang/pi-async-shell\nhttps://github.com/Zhuocheng-Lang/pi-async-shell/issues/12\n", stderr: "" },
+    { exitCode: 0, stdout: "", stderr: "" },
   ]);
   const result = await deliverFeedback("card", { runCommand: fake.run });
   assert.deepEqual(result, {
     kind: "issue",
     url: "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/12",
-    attempts: 1,
+    closed: true,
+    attempts: 2,
   });
   assert.deepEqual(fake.calls[0]?.args, [
     "issue",
@@ -61,13 +72,45 @@ test("a filed issue reports the URL gh printed", async () => {
     "--repo",
     "Zhuocheng-Lang/pi-async-shell",
     "--title",
-    "pi-async-shell friction report",
+    "friction report",
     "--body-file",
     "-",
     "--label",
-    "feedback/friction",
+    "friction",
   ]);
   assert.equal(fake.calls[0]?.input, "card");
+  assert.deepEqual(fake.calls[1]?.args, [
+    "issue",
+    "close",
+    "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/12",
+    "--reason",
+    "not planned",
+  ]);
+});
+
+test("a hung close waits a shorter deadline than creation", async () => {
+  const fake = runner([
+    { exitCode: 0, stdout: "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/18", stderr: "" },
+    { exitCode: 0, stdout: "", stderr: "" },
+  ]);
+  await deliverFeedback("card", { runCommand: fake.run });
+  assert.equal(fake.calls[0]?.timeoutMs, undefined, "creation keeps the module default");
+  assert.equal(fake.calls[1]?.timeoutMs, CLOSE_TIMEOUT_MS);
+  assert.ok(CLOSE_TIMEOUT_MS < COMMAND_TIMEOUT_MS);
+});
+
+test("each signal label is passed to gh separately", async () => {
+  const fake = runner([
+    { exitCode: 0, stdout: "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/15", stderr: "" },
+    { exitCode: 0, stdout: "", stderr: "" },
+  ]);
+  await deliverFeedback("card", {
+    runCommand: fake.run,
+    labels: ["friction", "friction/polling", "friction/bash-fallback"],
+  });
+  const args = fake.calls[0]?.args ?? [];
+  const labels = args.flatMap((arg, index) => arg === "--label" ? [args[index + 1]] : []);
+  assert.deepEqual(labels, ["friction", "friction/polling", "friction/bash-fallback"]);
 });
 
 test("a successful gh call with no URL still points somewhere useful", async () => {
@@ -75,22 +118,42 @@ test("a successful gh call with no URL still points somewhere useful", async () 
   const result = await deliverFeedback("card", { runCommand: fake.run });
   assert.equal(result.kind, "issue");
   assert.equal((result as { url: string }).url, "https://github.com/Zhuocheng-Lang/pi-async-shell/issues");
+  assert.deepEqual(result, {
+    kind: "issue",
+    url: "https://github.com/Zhuocheng-Lang/pi-async-shell/issues",
+    closed: false,
+    attempts: 1,
+  });
 });
 
-test("a missing label retries once without it", async () => {
+test("a missing label retries creation without it, then closes the issue", async () => {
   const fake = runner([
-    { exitCode: 1, stdout: "", stderr: "could not add label: 'feedback/friction' not found" },
+    { exitCode: 1, stdout: "", stderr: "could not add label: 'friction' not found" },
     { exitCode: 0, stdout: "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/13", stderr: "" },
+    { exitCode: 0, stdout: "", stderr: "" },
   ]);
   const result = await deliverFeedback("card", { runCommand: fake.run });
   assert.equal(result.kind, "issue");
-  assert.equal((result as { attempts: number }).attempts, 2);
+  assert.equal((result as { attempts: number }).attempts, 3);
+  assert.equal((result as { closed: boolean }).closed, true);
   assert.equal(fake.calls[1]?.args.includes("--label"), false);
+  assert.equal(fake.calls[2]?.args[1], "close");
+});
+
+test("a close failure reports the created issue without duplicating it", async () => {
+  const url = "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/16";
+  const fake = runner([
+    { exitCode: 0, stdout: url, stderr: "" },
+    { exitCode: 1, stdout: "", stderr: "close failed" },
+  ]);
+  const result = await deliverFeedback("card", { runCommand: fake.run });
+  assert.deepEqual(result, { kind: "issue", url, closed: false, attempts: 2 });
+  assert.equal(fake.calls.length, 2);
 });
 
 test("a failed unlabelled retry falls back after exactly two attempts", async () => {
   const fake = runner([
-    { exitCode: 1, stdout: "", stderr: "label feedback/friction not found" },
+    { exitCode: 1, stdout: "", stderr: "label friction not found" },
     { exitCode: 1, stdout: "", stderr: "authentication required" },
   ]);
   const result = await deliverFeedback("reviewed", { runCommand: fake.run });

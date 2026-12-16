@@ -4,6 +4,7 @@
 - **Applies to:** all versions
 - **Supersedes:** none
 - **Design:** `docs/rfcs/0001-agent-experience-feedback.md`
+- **Delivery amendment:** [ADR 0015](0015-file-friction-reports-closed-with-namespaced-labels.md)
 
 ## Context
 

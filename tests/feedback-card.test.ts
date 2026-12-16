@@ -6,6 +6,7 @@ import {
   formatEvidence,
   formatResult,
   formatShape,
+  frictionIssueLabels,
   frictionTitle,
   MAX_OTHER_RUN,
   MAX_SIGNAL_ROWS,
@@ -270,9 +271,26 @@ test("signal labels dedupe by kind, in declaration order", () => {
   assert.deepEqual(labels, ["tool hard failure", "possible polling pattern"]);
 });
 
+test("issue labels carry the signal kinds without long title text", () => {
+  const labels = frictionIssueLabels([
+    hostileFriction({ id: "f1", kind: "polling" }),
+    hostileFriction({ id: "f2", kind: "hard-failure" }),
+    hostileFriction({ id: "f3", kind: "bash-fallback" }),
+    hostileFriction({ id: "f4", kind: "pty-blindness" }),
+    hostileFriction({ id: "f5", kind: "polling" }),
+  ]);
+  assert.deepEqual(labels, [
+    "friction",
+    "friction/hard-failure",
+    "friction/bash-fallback",
+    "friction/polling",
+    "friction/pty-blindness",
+  ]);
+});
+
 test("mixed inspections report possible polling and a count for each tool", () => {
   const friction = hostileFriction({ evidence: { count: 3, readCount: 2, statusCount: 1 } });
-  assert.equal(frictionTitle([friction]), "pi-async-shell friction: possible polling pattern");
+  assert.equal(frictionTitle([friction]), "friction report");
   assert.equal(formatEvidence(friction), "3 observed, 2 × shell_read, 1 × shell_status");
   assert.equal(
     formatEvidence(hostileFriction({ evidence: { readCount: Number.NaN, statusCount: -1 } })),
@@ -281,9 +299,9 @@ test("mixed inspections report possible polling and a count for each tool", () =
   );
 });
 
-test("a title and a one-line summary name the signals, not the commands", () => {
-  assert.equal(frictionTitle([]), "pi-async-shell friction report");
-  assert.equal(frictionTitle([hostileFriction()]), "pi-async-shell friction: possible polling pattern");
+test("a short title leaves the signal names to labels and the one-line summary", () => {
+  assert.equal(frictionTitle([]), "friction report");
+  assert.equal(frictionTitle([hostileFriction()]), "friction report");
   assert.equal(signalSummary([hostileFriction()]), "1 signal detected (possible polling pattern). Build a zero-payload structural trace for you to review?");
   assert.equal(
     signalSummary([hostileFriction(), hostileFriction({ id: "f2", kind: "bash-fallback" })]),
@@ -458,7 +476,14 @@ test("an issue URL is pre-filled, labelled, and encoded", () => {
   );
   assert.equal(url.searchParams.get("body"), "body with # and & in it");
   assert.equal(url.searchParams.get("title"), "friction: polling");
-  assert.equal(url.searchParams.get("labels"), "feedback/friction");
+  assert.equal(url.searchParams.get("labels"), "friction");
+});
+
+test("an issue URL carries every signal label", () => {
+  const url = new URL(feedbackIssueUrl("body", {
+    labels: ["friction", "friction/polling", "friction/bash-fallback"],
+  }));
+  assert.equal(url.searchParams.get("labels"), "friction,friction/polling,friction/bash-fallback");
 });
 
 test("an oversized card is shortened so the URL stays usable", () => {

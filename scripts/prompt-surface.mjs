@@ -162,7 +162,7 @@ export async function loadCatalogueRenderer() {
         const path = join(chunks, name);
         const source = readFileSync(path, "utf8");
         if (
-          source.includes("createCodemodeToolDefinition") &&
+          source.includes("createCodemodeSection") &&
           source.includes("prepareCodemodeLoadout")
         ) {
           candidates.push(path);
@@ -176,11 +176,11 @@ export async function loadCatalogueRenderer() {
       attempted.push(candidate);
       try {
         const module = await import(pathToFileURL(candidate).href);
-        if (typeof module.createCodemodeToolDefinition === "function") {
+        if (typeof module.createCodemodeSection === "function") {
           return {
             available: true,
             version: PI_VERSION,
-            createCodemodeToolDefinition: module.createCodemodeToolDefinition,
+            createCodemodeSection: module.createCodemodeSection,
           };
         }
       } catch {
@@ -208,24 +208,22 @@ export async function loadCatalogueRenderer() {
  */
 export function measureCatalogue(definitions, renderer, budget = 3_000) {
   if (!renderer.available) return undefined;
-  const base = {
-    getExposure: () => "direct",
-    getNamespace: () => undefined,
-    getPromptGuidelines: (/** @type {string} */ name) =>
-      definitions.find((definition) => definition.name === name)?.promptGuidelines ?? [],
-  };
-  const catalog = (/** @type {ShellToolDefinition[]} */ callable, /** @type {number} */ inlineBudget) =>
-    renderer.createCodemodeToolDefinition({
-      models: false,
-      getMode: () => "only",
-      getInlineBudget: () => inlineBudget,
-    }).prepareLoadout({ ...base, callable, declared: callable }).descriptions.codemode;
-  const empty = catalog([], 1_000_000);
-  const rows = definitions.map((definition) => ({
+  const infos = definitions.map((definition) => ({
     name: definition.name,
-    section: catalog([definition], 1_000_000).length - empty.length,
+    description: definition.description,
+    parameters: definition.parameters,
+    outputSchema: definition.outputSchema,
+    promptGuidelines: definition.promptGuidelines,
+    exposure: "direct",
   }));
-  const selected = catalog(definitions, budget);
+  const section = (/** @type {any[]} */ tools, /** @type {Set<string>} */ active, /** @type {number} */ inlineBudget) =>
+    renderer.createCodemodeSection(tools, [], active, "only", inlineBudget) ?? "";
+  const empty = section([], new Set(), 1_000_000);
+  const rows = infos.map((info) => ({
+    name: info.name,
+    section: section([info], new Set([info.name]), 1_000_000).length - empty.length,
+  }));
+  const selected = section(infos, new Set(infos.map((info) => info.name)), budget);
   const tick = String.fromCharCode(96);
   const listed = definitions
     .map((definition) => definition.name)

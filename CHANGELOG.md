@@ -4,17 +4,34 @@ All notable changes to pi-async-shell are documented here. The format follows Ke
 
 ## [Unreleased]
 
-### Fixed
-
-- Every execution read `running` forever when pi-async-shell was installed as a package. The supervisors are started with a bare `node` from `node_modules`, where Node refuses to strip types (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), and their import graph reached `records.ts`, `identity.ts` and `supervisor-control.mjs`'s TypeScript imports. A static import fails at link time, before any code runs, so the supervisor died before it opened a log or sealed an exit record — and `d840744`'s fail-soft identity write could not catch it, because the throw happened before that module was evaluated. It only worked from a source checkout, which is where the tests ran.
-- A supervisor that stops before it seals an outcome now fails its execution instead of leaving it `running`. The registry settles from `exit.json` when the supervisor exits, and from an unsealed exit as a failure that names `supervisor.log`. A cancellation that was already requested still reports `cancelled`.
-- Three durable writes that run from a callback could reject into the host process. `markReady` and the consume-on-await update persisted without a handler, and the timeout timer called `enforceTimeout` without one, so a write that lost its directory — an execution directory removed underneath it is enough — surfaced as an unhandled rejection and could take every other execution with it. They now report through `onDiagnostic`, which is what `finalizeLater` already documented and did.
-
 ### Changed
 
 - A supervisor's import graph is plain JavaScript by contract: only `node:` modules and `.mjs` files. The two records it writes moved to `supervisor-io.mjs`, which `records.ts` re-exports, and the owner protocol and signals live in `supervisor-control.mjs` with no TypeScript imports.
 - `pid.json` is written by the spawning side, which has the supervisor's pid, reads the identity with the shared platform module, and knows the endpoint it published. The supervisors no longer write it, and `identity-error.json` now records a failure on the spawn path. Adoption still reads both the identity and the PTY input endpoint from this one record.
 - A supervisor's own stderr goes to `supervisor.log` in the execution directory rather than being discarded, so a supervisor that dies at startup explains itself.
+- Pushing a `v*` tag now creates the GitHub release from the matching `CHANGELOG.md` section as well as publishing the npm package. The publish workflow grants `contents: write` for the release step, skips an existing release, and marks a tag containing a hyphen as a prerelease.
+
+### Fixed
+
+- Every execution read `running` forever when pi-async-shell was installed as a package. The supervisors are started with a bare `node` from `node_modules`, where Node refuses to strip types (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), and their import graph reached `records.ts`, `identity.ts` and `supervisor-control.mjs`'s TypeScript imports. A static import fails at link time, before any code runs, so the supervisor died before it opened a log or sealed an exit record — and `d840744`'s fail-soft identity write could not catch it, because the throw happened before that module was evaluated. It only worked from a source checkout, which is where the tests ran.
+- A supervisor that stops before it seals an outcome now fails its execution instead of leaving it `running`. The registry settles from `exit.json` when the supervisor exits, and from an unsealed exit as a failure that names `supervisor.log`. A cancellation that was already requested still reports `cancelled`.
+- Three durable writes that run from a callback could reject into the host process. `markReady` and the consume-on-await update persisted without a handler, and the timeout timer called `enforceTimeout` without one, so a write that lost its directory — an execution directory removed underneath it is enough — surfaced as an unhandled rejection and could take every other execution with it. They now report through `onDiagnostic`, which is what `finalizeLater` already documented and did.
+- A settle now reaches `onSettle` before `finalize` awaits the `meta.json` write, so a waiter woken by a sibling's emit cannot observe a terminal handle before its completion record is queued. This closes the race that let the single-shot settle boundary deliver two completion messages instead of one.
+- The graceful-cancel test waits for its TERM trap through the readiness marker instead of racing a fixed 200 ms sleep, which on a slow macOS runner sent SIGTERM to the supervisor before the shell installed the trap.
+
+## [0.3.2] - 2026-12-15
+
+### Changed
+
+- The toolchain moved to caret ranges and the latest releases: Pi host packages 1.10.0, `@types/node` 22.20.8 on the Node 22 line, `@informalsystems/quint` 0.35.0, TypeScript 7.0.2, `fast-check` 4.11.0, optional `node-pty` `^1.1.0`, and pnpm 12.29.0. The Pi host packages and `typebox` are declared once in `peerDependencies` and resolved through pnpm's `autoInstallPeers` instead of repeating them in `devDependencies`. The Node floor is 22.24.0 in `.nvmrc`, `.node-version`, `engines.node` and the CI floor job, while `devEngines.runtime` follows the latest Node 26 LTS, 26.15.0, through a caret range; `pnpm-lock.yaml` records the resolved versions.
+- `scripts/prompt-surface.mjs` measures the Pi 1.10 codemode catalogue through `createCodemodeSection`; Pi 1.10 moved the section out of `prepareLoadout`'s returned descriptions, which broke the prompt-surface test on the upgrade.
+- The [Pi package gallery](https://pi.dev/packages/pi-async-shell) reads a landscape frame, so the square icon was fitted to it and its transparent margins showed as bands down either side. `docs/assets/banner.svg` redraws the same stepped prompt, execution tracks and log bar on an opaque Evening Blue field at 1280x720, `docs/assets/banner.png` is the published 16:9 render, and `pi.image` points at the banner. `docs/assets/logo.svg` still fronts both READMEs.
+
+## [0.3.1] - 2026-12-13
+
+### Changed
+
+- Reviewed friction reports now use the short title `friction report`, carry `friction` plus `friction/<signal>` labels, and are closed as `not planned` after filing so they stay out of the open backlog. The old `feedback/friction` default and long signal-name titles are retired. A missing-label creation still retries without labels, the close has its own five-second deadline so a hung `gh` cannot hold the settled turn for a second full timeout, and a close failure reports the created issue without filing a duplicate. Reopen a closed report when it needs maintainer action.
 
 ## [0.3.0] - 2026-12-09
 
@@ -315,7 +332,9 @@ _Published. This note said the opposite, and the registry disagrees: `npm view p
 - Long-lived children no longer inherit common LLM keys, tokens, and credential variables by default.
 - The `protected-paths` extension in the local Pi configuration covers `bash` redirections. It is a local extension and never covered this package's commands, which spawn through their own supervisor.
 
-[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Zhuocheng-Lang/pi-async-shell/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.2
+[0.3.1]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.3.0
 [0.2.10]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.10
 [0.2.9]: https://github.com/Zhuocheng-Lang/pi-async-shell/releases/tag/v0.2.9

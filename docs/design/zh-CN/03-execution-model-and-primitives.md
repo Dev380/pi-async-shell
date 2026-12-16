@@ -1,6 +1,6 @@
 ---
 kind: normative
-applies_to: 0.3.0
+applies_to: 0.3.2
 tracks:
   - src/core/types.ts
   - src/extension.ts

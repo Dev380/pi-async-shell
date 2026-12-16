@@ -286,4 +286,13 @@ export interface FeedbackEnvironment {
 
 /** Where a card's repository traffic goes. */
 export const FEEDBACK_REPOSITORY = "Zhuocheng-Lang/pi-async-shell";
-export const FEEDBACK_LABEL = "feedback/friction";
+export const FEEDBACK_LABEL = "friction";
+export const FEEDBACK_TITLE = "friction report";
+
+/** Machine-readable signal labels; the long, human-readable names stay in the card. */
+export const FRICTION_ISSUE_LABELS: Readonly<Record<FrictionKind, string>> = {
+  "hard-failure": "friction/hard-failure",
+  "bash-fallback": "friction/bash-fallback",
+  polling: "friction/polling",
+  "pty-blindness": "friction/pty-blindness",
+};

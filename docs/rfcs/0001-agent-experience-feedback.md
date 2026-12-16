@@ -191,7 +191,7 @@ the same questions.
 | Question | Decision | Why |
 |---|---|---|
 | Polling threshold: a fixed count, or a time window? | A fixed count: three live inspections of one handle, with no `shell_await` or `shell_send` in between. | A count is deterministic, so the detector is a unit test with no clock. Liveness comes from the result, so paging through a finished log resets the count instead of firing, and an offset read of a live log resets it too: that read addresses content rather than asking whether the work is done. |
-| `gh` delivery: one pinned issue, or a new issue per report? | A new issue carrying `feedback/friction`. A repository that does not have the label yet is retried once without it. | Each report stays searchable, and no code has to know an issue number that a person can delete. |
+| `gh` delivery: one pinned issue, or a new issue per report? | A new issue carrying `feedback/friction`. A repository that does not have the label yet is retried once without it. **Amended by [ADR 0015](../adr/0015-file-friction-reports-closed-with-namespaced-labels.md): use `friction` and `friction/<signal>` labels, a short title, and a default closed state.** | Each report stays searchable, and no code has to know an issue number that a person can delete. |
 | Headless sessions: drop the signal, or spool it? | A bounded local spool under the agent directory, which `/async-shell-feedback` reads in a later interactive session. The `off` preference writes nothing. | The signal survives a `pi -p` run, and nothing leaves the machine without an editor. |
 
 ## Implementation

@@ -1,7 +1,8 @@
 name: Publish
 
-# Publishes to npm from a tag, and only from a tag: the version in
-# package.json must match the tag, so a push is the release decision.
+# Publishes to npm and creates the GitHub release from a tag, and only from a
+# tag: the version in package.json must match the tag, so a push is the release
+# decision.
 on:
   push:
     tags: ['v*']
@@ -13,7 +14,8 @@ on:
         default: latest
 
 permissions:
-  contents: read
+  # Creates the GitHub release for the pushed tag.
+  contents: write
   # Lets the runner mint an OIDC token. npm Trusted Publishing exchanges it for
   # a short-lived publish token, so no long-lived secret is stored here.
   id-token: write
@@ -104,3 +106,26 @@ jobs:
         run: pnpm publish --no-git-checks --tag "${{ inputs.tag || 'latest' }}"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # A pushed tag is the release decision. The notes come from the matching
+      # CHANGELOG section, so the release body and the npm tarball describe one
+      # change set. A tag pushed again after its release exists is a no-op, and
+      # a prerelease tag (one with a hyphen) creates a prerelease.
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "GitHub release $tag already exists"
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          node scripts/release-notes.mjs "$tag" > "$notes"
+          args=(release create "$tag" --verify-tag --title "$tag"
+            --notes-file "$notes")
+          case "$tag" in
+            *-*) args+=(--prerelease) ;;
+          esac
+          gh "${args[@]}"

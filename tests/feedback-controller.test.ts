@@ -299,7 +299,7 @@ test("what the person submits is what is filed", async () => {
   hardFailure(controller);
   await controller.onSettled({ aborted: false });
 
-  assert.equal(runCommand.calls.length, 1);
+  assert.equal(runCommand.calls.length, 2);
   const call = runCommand.calls[0];
   assert.equal(call?.command, "gh");
   assert.deepEqual(call?.args.slice(0, 6), [
@@ -308,13 +308,20 @@ test("what the person submits is what is filed", async () => {
     "--repo",
     "Zhuocheng-Lang/pi-async-shell",
     "--title",
-    "pi-async-shell friction: tool hard failure",
+    "friction report",
   ]);
-  assert.ok(call?.args.includes("--label"));
-  assert.ok(call?.args.includes("feedback/friction"));
+  const labels = call?.args.flatMap((arg, index) => arg === "--label" ? [call.args[index + 1]] : []);
+  assert.deepEqual(labels, ["friction", "friction/hard-failure"]);
   assert.ok(call?.args.includes("--body-file"));
   assert.equal(call?.input, edited, "the submitted text, not the generated card");
   assert.match(log.notifications.at(-1)?.message ?? "", /filed https:\/\/github\.com\//);
+  assert.deepEqual(runCommand.calls[1]?.args, [
+    "issue",
+    "close",
+    "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/7",
+    "--reason",
+    "not planned",
+  ]);
   assert.equal(loadPreferences(join(dir, "preferences.json"))?.lastPromptAt, NOW);
   assert.deepEqual(controller.observer.takePending(), []);
 });
@@ -324,7 +331,7 @@ test("a repository without the label still gets the issue, unlabelled", async ()
     confirm: true,
     editor: () => "reviewed",
     outcomes: [
-      { exitCode: 1, stdout: "", stderr: "could not add label: 'feedback/friction' not found" },
+      { exitCode: 1, stdout: "", stderr: "could not add label: 'friction' not found" },
       { exitCode: 0, stdout: "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/9\n", stderr: "" },
     ],
   });
@@ -332,9 +339,30 @@ test("a repository without the label still gets the issue, unlabelled", async ()
   idleTurn(controller);
   hardFailure(controller);
   await controller.onSettled({ aborted: false });
-  assert.equal(runCommand.calls.length, 2);
+  assert.equal(runCommand.calls.length, 3);
   assert.equal(runCommand.calls[1]?.args.includes("--label"), false);
+  assert.equal(runCommand.calls[2]?.args[1], "close");
   assert.match(log.notifications.at(-1)?.message ?? "", /issues\/9/);
+});
+
+test("a close failure leaves the created issue visible and warns without refiling", async () => {
+  const { controller, log, runCommand } = setup({
+    confirm: true,
+    editor: () => "reviewed",
+    outcomes: [
+      { exitCode: 0, stdout: "https://github.com/Zhuocheng-Lang/pi-async-shell/issues/17", stderr: "" },
+      { exitCode: 1, stdout: "", stderr: "close failed" },
+    ],
+  });
+  savePreferences(join(controller.preferencesPath), { version: 1, mode: "prompt" });
+  idleTurn(controller);
+  hardFailure(controller);
+  await controller.onSettled({ aborted: false });
+  assert.equal(runCommand.calls.length, 2);
+  const notification = log.notifications.at(-1);
+  assert.equal(notification?.type, "warning");
+  assert.match(notification?.message ?? "", /remains open/);
+  assert.ok(notification?.message.includes("issues/17"));
 });
 
 test("a successful issue still succeeds when the old spool cannot be removed", async () => {
@@ -463,7 +491,7 @@ test("a disabled preference does not stop a person who asks explicitly", async (
   idleTurn(controller);
   hardFailure(controller);
   await controller.runSlashCommand("file");
-  assert.equal(runCommand.calls.length, 1);
+  assert.equal(runCommand.calls.length, 2);
   assert.match(log.notifications.at(-1)?.message ?? "", /filed/);
 });
 

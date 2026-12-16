@@ -1,6 +1,6 @@
 ---
 kind: notes
-applies_to: 0.3.0
+applies_to: 0.3.2
 tracks:
   - src/core/registry.ts
   - src/core/records.ts
@@ -466,7 +466,7 @@ letting a business payload onto the path:
 | `src/feedback/preferences.ts` | `preferences.json`, the cooldown rule, and the bounded spool. |
 | `src/feedback/observer.ts` | Ring buffer over `tool_call` and `tool_result`, and the four detectors. |
 | `src/feedback/card.ts` | Allowlist serializer, Markdown card, pre-filled issue URL. |
-| `src/feedback/delivery.ts` | `gh issue create`, the unlabelled retry, the local-file fallback. |
+| `src/feedback/delivery.ts` | `gh issue create`, the unlabelled retry, the default close, and the local-file fallback. |
 | `src/feedback/controller.ts` | Deferred opt-in, cooldown, editor gate, and `/async-shell-feedback`. |
 | `src/feedback/mount.ts` | The hooks and the command registration. |
 
@@ -567,10 +567,20 @@ moves that directory), all `0600` in a `0700` directory:
 | `pending-feedback.json` | at most 20 headless traces, oldest dropped first |
 | last-report.md | the card the last fallback wrote (a run-time artefact, so it is not backticked here) |
 
-Delivery is `gh issue create` with `feedback/friction`, retried once without the
-label, and otherwise a local file plus a pre-filled issue URL. There is no
-clipboard step: `wl-copy` stays resident to serve a selection, which would hold a
-settled turn open.
+Delivery is `gh issue create` with the constant title `friction report`, the
+`friction` parent label, and one `friction/<signal>` sublabel per observed kind.
+Creation is retried once without labels when the repository rejects them. A
+created issue is then closed as `not planned`, keeping the report searchable
+without adding it to the open backlog. Closing does not mean fixed; reopen a
+report that needs work. A close failure leaves the created issue visible and
+warns the person instead of creating a duplicate. The close runs on a five-second
+deadline of its own, because the report is already filed and a hung close must not
+add a second full timeout to the settled turn. The five labels are repository
+state rather than code, so `gh label list` is the check and ADR 0015 carries the
+commands that create them. When creation fails, the fallback is a local file plus
+a pre-filled issue URL. There is no clipboard step: `wl-copy` stays resident to
+serve a selection, which would hold a settled turn open. ADR 0015 records the
+backlog and per-report labeling trade-off.
 
 `agent_settled` is the only handler that can open a dialog, and it does not read
 the extension context. A host that disposes a session while a run is in flight

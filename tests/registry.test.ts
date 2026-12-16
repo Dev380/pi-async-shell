@@ -341,10 +341,15 @@ test("graceful cancel uses SIGTERM before the fence", { skip: !signals }, async 
   const registry = makeRegistry(tempCwd());
   try {
     const handle = await registry.start({
-      command: "trap 'echo got-term; exit 0' TERM; sleep 60",
+      command: "trap 'echo got-term; exit 0' TERM; touch \"$PI_ASYNC_SHELL_EXEC_DIR/ready\"; sleep 60",
       scope: "session",
     });
-    await sleep(200);
+    const ready = await registry.awaitHandles({
+      ids: [handle.id],
+      until: { kind: "ready" },
+      waitMs: 5000,
+    });
+    assert.equal(ready.timedOutWaiting, false, "the trap must be installed before cancel");
     const results = await registry.cancel({ ids: handle.id, ladder: "graceful", graceMs: 3000 });
     assert.equal(results[0]?.status, "cancelled");
     assert.equal(results[0]?.verifiedGone, true);
@@ -558,6 +563,44 @@ test("a completion record carries the delivery choice", async () => {
     assert.equal(records.find((record) => record.id === steered.id)?.delivery, "steer");
     assert.equal(records.find((record) => record.id === held.id)?.delivery, "settle");
   } finally {
+    await registry.shutdown("quit");
+  }
+});
+
+test("a terminal handle is announced to onSettle before a waiter can observe it", async () => {
+  const records: CompletionRecord[] = [];
+  const registry = makeRegistry(tempCwd(), {
+    onSettle: (_handle, record) => records.push(record),
+  });
+  let releasePersist: (() => void) | undefined;
+  const persistGate = new Promise<void>((resolve) => {
+    releasePersist = resolve;
+  });
+  try {
+    const handle = await registry.start({ command: "sleep 0.2; echo settled", scope: "session" });
+    // Model a slow meta.json write so the lifecycle transition and onSettle
+    // cannot rely on the filesystem finishing before a waiter is woken.
+    const internal = registry as unknown as {
+      persist: (exec: unknown, options?: { sync?: boolean }) => Promise<void>;
+    };
+    const persist = internal.persist.bind(registry);
+    internal.persist = async (exec, options) => {
+      await persistGate;
+      return persist(exec, options);
+    };
+    const completed = waitFor(
+      () => registry.status({ id: handle.id }).handles[0]?.status === "completed",
+    );
+    assert.equal(await completed, true, "the handle must reach its terminal state");
+    assert.equal(
+      records.length,
+      1,
+      "onSettle must run before the terminal state is observable by a waiter",
+    );
+    releasePersist?.();
+    await registry.awaitHandles({ ids: [handle.id], waitMs: 5000 });
+  } finally {
+    releasePersist?.();
     await registry.shutdown("quit");
   }
 });
